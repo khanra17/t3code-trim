@@ -105,14 +105,18 @@ The filter drops whatever is about a denied tool. These are the topics in T3's i
 
 In **Settings → Providers → Claude**:
 
-- **Binary path:** `t3code-claude-trim.exe`
+- **Binary path:** `%LOCALAPPDATA%\Programs\t3code-trim\t3code-claude-trim\t3code-claude-trim.exe`
 - **Launch arguments:** `--trim-deny` followed by the deny list
 
 The wrapper rewrites `appendSystemPrompt` and passes the list on as `--disallowedTools`, so the tools and their instructions go together. It also reads stage 1's `permissions.deny`, `disableWorkflows` and `disableArtifact`, so T3's lines about tools removed there, such as `Workflow` or `ScheduleWakeup`, go too.
 
 ## Antigravity in T3
 
-`t3code-agy-trim.json` next to the wrapper's `agy.exe`:
+In **Settings → Providers → Antigravity**:
+
+- **Binary path:** `%LOCALAPPDATA%\Programs\t3code-trim\t3code-agy-trim\agy.exe`
+
+with `t3code-agy-trim.json` next to it:
 
 ```json
 {
@@ -121,7 +125,7 @@ The wrapper rewrites `appendSystemPrompt` and passes the list on as `--disallowe
 }
 ```
 
-Then set **Settings → Providers → Antigravity → Binary path** to that `agy.exe` and start a new thread.
+Threads started before the switch keep the agent they started with.
 
 With this config the wrapper:
 
@@ -138,6 +142,21 @@ The current `antigravity` agent keeps the stock sections: 5,760 prompt tokens ou
 
 ### Things to know
 
-- **Updates:** while a custom binary path is set, T3 doesn't update its managed `agy`. To update, clear the path, update in T3, then set it again.
+- **Updates:** T3 doesn't offer updates while a custom binary path is set. The wrapper runs `agy` from `PATH` when there is one, as T3 does, so `agy update` keeps it current. Only if it falls back to T3's managed runtime: clear the path, update in T3, then set it again.
 - **Uninstalling:** clear the binary path and delete `config/mcp_config.json` in the T3 profile (`~/.t3/userdata/providers/antigravity/<hash>/`). Otherwise T3 keeps the wrapper's version of that file.
 - **Not checked:** whether `t3_background_wait` and `send_to_user` do anything for Antigravity. They're kept because they are for Claude Code.
+
+### Why the executable is named `agy`
+
+T3 Code accepts a custom Antigravity binary only if the path you give, or the file it links to, is named `agy` or `antigravity`, optionally with `.exe`, `.cmd` or `.bat` (`isAntigravityCli` in [`apps/server/src/provider/AntigravityInstallation.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/provider/AntigravityInstallation.ts)). Any other name fails with "The custom Antigravity executable is missing or not executable, or it is not the agy CLI." The name is how T3 recognizes the `agy` CLI, which it starts as `<binary> acp`. [#32503](https://github.com/pingdotgg/t3code/pull/32503) added the check when T3 also accepted Google's standalone ACP server, which starts differently. The Claude Code provider has no such check: T3 hands its binary path to the Claude Agent SDK, which runs whatever is there.
+
+Ways around it, checked against T3's source on 2026-12-07:
+
+| Route | Result |
+| --- | --- |
+| A second Antigravity instance in **Settings → Providers** | Supported, one per Google account by T3's docs, but it uses the same driver and the same name check. It only lets a stock instance and a trimmed one exist side by side, each with its own sign-in. |
+| An `agy.cmd` launcher that runs `t3code-agy-trim.exe` | Accepted, but T3 starts `.cmd` files through `cmd.exe`, which adds a process between T3 and the wrapper. Still a file named `agy`. |
+| A symlink named `agy.exe` to `t3code-agy-trim.exe` | Accepted, since the link's own name passes. Windows needs Developer Mode or admin rights for symlinks. Still a file named `agy`. |
+| A local agent in T3's generic ACP registry | Takes any command name, but it's a generic driver: no private profile, no `<pull_request_linking>` append, none of the Antigravity driver's skills and usage handling. Its few `agy`-specific settings also go by the name. |
+
+None is simpler than naming the executable `agy` and keeping it in a folder named after the wrapper.

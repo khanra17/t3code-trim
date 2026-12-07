@@ -16,7 +16,8 @@ use crate::{ENV, NAME};
 pub struct Config {
     /// Deny patterns, expanded from groups and tool names.
     pub deny: Vec<String>,
-    /// The real agy. None: T3 Code's managed runtime.
+    /// The real agy. None: agy on PATH, else T3 Code's managed runtime, the
+    /// order T3 Code itself uses.
     pub target: Option<PathBuf>,
     /// File to append what each rewrite removed to.
     pub log: Option<PathBuf>,

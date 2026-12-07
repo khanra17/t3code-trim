@@ -5,7 +5,7 @@
 | Harness | Wrapper | Executable | Options in T3 Code |
 | --- | --- | --- | --- |
 | Claude Code | `t3code-claude-trim` | `t3code-claude-trim` | Launch arguments |
-| Antigravity | `t3code-agy-trim` | `agy`, the only name T3 Code accepts | `t3code-agy-trim.json` next to the executable, because T3 Code has no launch arguments for Antigravity |
+| Antigravity | `t3code-agy-trim` | `agy`, because T3 Code runs a custom Antigravity binary only under that name ([why](docs/stage-2-t3-code.md#why-the-executable-is-named-agy)) | `t3code-agy-trim.json` next to the executable, because T3 Code has no launch arguments for Antigravity |
 
 Both are small Rust binaries that relay the harness's input and change only what T3 adds. Neither modifies the harness.
 
@@ -20,7 +20,7 @@ The wrappers are the second of two stages. Each harness is first trimmed on its 
 
 ## Setup
 
-Download the build for your system from [Releases](../../releases) and unzip it anywhere. It has a folder for each wrapper. Tested on Windows. The Linux and macOS builds pass the same tests but haven't been used with T3 Code yet.
+Download the build for your system from [Releases](../../releases). It has a folder for each wrapper. Unzip it to a folder that isn't on `PATH`, such as `%LOCALAPPDATA%\Programs\t3code-trim` on Windows or `~/.local/share/t3code-trim` on Linux and macOS: on `PATH`, the wrapper's `agy` would run in place of the real one. Tested on Windows. The Linux and macOS builds pass the same tests but haven't been used with T3 Code yet.
 
 ### Claude Code
 
@@ -47,7 +47,7 @@ In T3 Code, open **Settings → Providers → Claude** and set:
 2. In T3 Code, open **Settings → Providers → Antigravity** and set **Binary path** to that `agy.exe` (no `.exe` on Linux and macOS).
 3. Start a new thread. Existing threads keep the agent they started with.
 
-While a custom binary path is set, T3 Code doesn't update its managed Antigravity runtime. To update, clear the binary path, update in T3, then set it again. To stop using the wrapper, clear the binary path and delete `config/mcp_config.json` in the T3 profile (`~/.t3/userdata/providers/antigravity/<hash>/`); T3 then copies yours again.
+The wrapper runs the same `agy` T3 Code would: the one on `PATH`, else T3's managed runtime. T3 Code doesn't offer updates while a custom binary path is set, so update a `PATH` install with `agy update`; for the managed runtime, clear the binary path, update in T3, then set it again. To stop using the wrapper, clear the binary path and delete `config/mcp_config.json` in the T3 profile (`~/.t3/userdata/providers/antigravity/<hash>/`); T3 then copies yours again.
 
 ## Options
 
@@ -56,7 +56,7 @@ Each option has the same name everywhere: a `--trim-` launch argument for Claude
 | Option | Claude Code | Antigravity | Variable | Effect |
 | --- | --- | --- | --- | --- |
 | deny | `--trim-deny <list>` | `"deny"` | `DENY` | Groups, T3 tool names or deny patterns to remove. |
-| target | `--trim-target <path>` | `"target"` | `TARGET` | The real harness. Default: `~/.local/bin/claude`, where Claude Code's native installer puts it; T3 Code's managed runtime in `~/.t3/tools/antigravity-acp` for Antigravity. |
+| target | `--trim-target <path>` | `"target"` | `TARGET` | The real harness. Default: `~/.local/bin/claude`, where Claude Code's native installer puts it; for Antigravity, `agy` on `PATH`, else T3 Code's managed runtime in `~/.t3/tools/antigravity-acp`, the order T3 Code uses. |
 | log | `--trim-log <file>` | `"log"` | `LOG` | Append what each rewrite removed to a file. |
 | disable | `--trim-disable` | `"disable": true` | `DISABLE=1` | Pass everything through unchanged. Antigravity still gets `acpArgs`. |
 | agent | | `"agent"` | `AGENT` | A custom agent from `~/.gemini/config/agents`, the one the desktop app and CLI use. Leave it out to keep Antigravity's built-in agent. |

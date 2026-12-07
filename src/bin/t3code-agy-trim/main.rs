@@ -88,6 +88,7 @@ fn main() {
     let target = config
         .target
         .clone()
+        .or_else(profile::path_agy)
         .or_else(profile::t3_managed_agy)
         .unwrap_or_else(|| {
             eprintln!("{NAME}: no agy found; set \"target\" in {NAME}.json");
@@ -161,7 +162,7 @@ fn print_help() {
 Set this agy as T3 Code's Antigravity binary path. Options, as keys in {NAME}.json
 next to it or {ENV}* variables:
   deny           DENY       groups, T3 tool names or deny patterns to remove
-  target         TARGET     the real agy (default: T3 Code's managed Antigravity runtime)
+  target         TARGET     the real agy (default: agy on PATH, else T3 Code's managed runtime)
   log            LOG        append what each rewrite removed to this file
   disable        DISABLE=1  pass everything through unchanged, but still add acpArgs
   agent          AGENT      custom agent for `agy acp`, from ~/.gemini/config/agents

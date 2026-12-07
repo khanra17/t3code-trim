@@ -1,5 +1,6 @@
 //! T3 Code runs agy with a private GEMINI_HOME (`--gemini-dir <profile>`). These
-//! helpers find T3's managed agy and prepare that profile for a custom agent.
+//! helpers find the agy T3 Code would run and prepare that profile for a custom
+//! agent.
 
 use std::env;
 use std::ffi::OsString;
@@ -99,6 +100,21 @@ pub fn write_mcp_config(gemini_dir: &Path) -> bool {
         && fs::rename(&tmp, &path).is_ok()
 }
 
+/// The first `agy` on PATH other than this wrapper. T3 Code prefers one over
+/// its managed runtime, and it updates itself (`agy update`).
+pub fn path_agy() -> Option<PathBuf> {
+    let me = env::current_exe().and_then(fs::canonicalize).ok();
+    first_agy(&env::var_os("PATH")?, me.as_deref())
+}
+
+fn first_agy(path: &std::ffi::OsStr, me: Option<&Path>) -> Option<PathBuf> {
+    let name = if cfg!(windows) { "agy.exe" } else { "agy" };
+    env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .filter(|p| p.is_file())
+        .find(|p| fs::canonicalize(p).ok().as_deref() != me)
+}
+
 /// T3 Code's managed runtime: `<T3CODE_HOME>/tools/antigravity-acp/<platform>/active.json`
 /// names the release directory, whose `.install-complete.json` names the executable.
 pub fn t3_managed_agy() -> Option<PathBuf> {
@@ -134,6 +150,23 @@ pub fn t3_managed_agy() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_lookup_skips_this_wrapper() {
+        let name = if cfg!(windows) { "agy.exe" } else { "agy" };
+        let root = env::temp_dir().join(format!("t3code-agy-trim-test-{}", std::process::id()));
+        let (mine, real, empty) = (root.join("mine"), root.join("real"), root.join("empty"));
+        for dir in [&mine, &real, &empty] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(mine.join(name), "").unwrap();
+        fs::write(real.join(name), "").unwrap();
+        let path = env::join_paths([&empty, &mine, &real]).unwrap();
+        let me = fs::canonicalize(mine.join(name)).unwrap();
+        assert_eq!(first_agy(&path, Some(&me)), Some(real.join(name)));
+        assert_eq!(first_agy(&path, None), Some(mine.join(name)));
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn flag_values_in_both_forms() {
