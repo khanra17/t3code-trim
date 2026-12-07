@@ -5,7 +5,9 @@
 //!   session requests;
 //! - its `t3-code` MCP server in the session requests' `mcpServers`.
 //!
-//! Each is filtered with the deny list; everything else passes unchanged.
+//! Each is filtered with the deny list; everything else passes unchanged. The
+//! wrapper only removes T3's text and never writes any, so a change in T3's
+//! wording reaches the model as T3 wrote it, minus what the filter drops.
 
 use std::env;
 use std::path::PathBuf;
@@ -26,8 +28,6 @@ const SESSION_METHODS: [&str; 4] = [
 pub const T3_SERVER: &str = "t3-code";
 const OPEN_TAG: &str = "<t3_code_instructions>";
 const CLOSE_TAG: &str = "</t3_code_instructions>";
-/// Start of T3's paragraph on deferred tools, which lists every tool family.
-const DEFERRED_PARAGRAPH: &str = "Deferred T3 tools:";
 
 pub struct Rewriter {
     /// For T3's instructions: the deny list plus Claude Code's tool names, which
@@ -37,25 +37,16 @@ pub struct Rewriter {
     tools: Policy,
     /// Passed to the MCP filter.
     deny: Vec<String>,
-    /// Deferred T3 tools still allowed, reached through `tool_search`/`tool_call`.
-    deferred: Vec<&'static str>,
     /// T3's server is already in the profile's mcp_config.json (agent mode), so
     /// the one passed over ACP goes.
     pub t3_server_in_profile: bool,
-    /// Tell the agent its workspace in the first prompt of a new session. Only
-    /// needed for an agent with `excludeDefaultComponents: true`, which gets no
-    /// <user_information>.
-    pub workspace_hint: bool,
     pub log: Option<PathBuf>,
-    pending_hint: Option<String>,
 }
 
 impl Rewriter {
     pub fn new(deny: Vec<String>) -> Self {
-        let tools = Policy::new(deny.clone());
-        let deferred = t3::allowed_deferred(&tools);
         let mut deny = deny;
-        if deferred.is_empty() {
+        if t3::allowed_deferred(&Policy::new(deny.clone())).is_empty() {
             // Nothing left to search for or call through the proxy.
             deny.push(format!("{}tool_search", t3::PREFIX));
             deny.push(format!("{}tool_call", t3::PREFIX));
@@ -66,11 +57,8 @@ impl Rewriter {
             prose: Policy::new(prose),
             tools: Policy::new(deny.clone()),
             deny,
-            deferred,
             t3_server_in_profile: false,
-            workspace_hint: false,
             log: None,
-            pending_hint: None,
         }
     }
 
@@ -93,44 +81,15 @@ impl Rewriter {
         .all(|t| self.tools.is_denied(&format!("{}{t}", t3::PREFIX)))
     }
 
-    /// T3's paragraph on deferred tools, listing only the allowed ones.
-    fn deferred_paragraph(&self) -> Option<String> {
-        if self.deferred.is_empty() {
-            return None;
-        }
-        let tools = families(&self.deferred);
-        Some(if self.t3_server_in_profile {
-            format!(
-                "T3 tools, such as {tools}, are on MCP server `t3-code`: call_mcp_tool with ToolName `tool_search` (Arguments `{{\"query\": ...}}`) returns a tool's schema, and ToolName `tool_call` (Arguments `{{\"name\": ..., \"arguments\": {{...}}}}`) runs it."
-            )
-        } else {
-            format!(
-                "T3 tools not declared directly, such as {tools}: call `tool_search` to get a tool's schema and `tool_call({{ name, arguments }})` to run it."
-            )
-        })
-    }
-
     /// Filters a `<t3_code_instructions>` block.
     pub fn instructions(&self, block: &str, removed: &mut Vec<String>) -> String {
-        let mut text = String::with_capacity(block.len());
-        for line in block.split_inclusive('\n') {
-            if line.trim_start().starts_with(DEFERRED_PARAGRAPH) {
-                if let Some(p) = self.deferred_paragraph() {
-                    text.push_str(&p);
-                    text.push_str(if line.ends_with('\n') { "\n" } else { "" });
-                }
-                removed.push("deferred tools paragraph (rewritten)".into());
-                continue;
-            }
-            text.push_str(line);
-        }
-        let (out, dropped) = filter::filter(&self.prose, &text);
+        let (out, dropped) = filter::filter(&self.prose, block);
         removed.extend(dropped);
         out
     }
 
     /// Returns the rewritten line when it is a request with something to change.
-    pub fn rewrite(&mut self, line: &[u8]) -> Option<Vec<u8>> {
+    pub fn rewrite(&self, line: &[u8]) -> Option<Vec<u8>> {
         if !line.windows(9).any(|w| w == b"\"session/") {
             return None;
         }
@@ -141,12 +100,6 @@ impl Rewriter {
         if SESSION_METHODS.contains(&method.as_str()) {
             self.rewrite_append(params, &mut removed);
             self.rewrite_servers(params, &mut removed);
-            if self.workspace_hint && method == "session/new" {
-                self.pending_hint = params
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .map(|cwd| format!("<workspace>{cwd}</workspace>\n"));
-            }
         } else if method == "session/prompt" {
             self.rewrite_prompt(params, &mut removed);
         }
@@ -164,23 +117,10 @@ impl Rewriter {
         Some(out)
     }
 
-    fn rewrite_prompt(&mut self, params: &mut Map<String, Value>, removed: &mut Vec<String>) {
+    fn rewrite_prompt(&self, params: &mut Map<String, Value>, removed: &mut Vec<String>) {
         let Some(prompt) = params.get_mut("prompt").and_then(Value::as_array_mut) else {
             return;
         };
-        if let Some(hint) = self.pending_hint.take() {
-            let first_text = prompt
-                .iter_mut()
-                .find(|b| b.get("type").and_then(Value::as_str) == Some("text"));
-            if let Some(block) = first_text {
-                let text = block
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                block["text"] = Value::String(format!("{hint}{text}"));
-                removed.push("(workspace hint added)".into());
-            }
-        }
         for block in prompt.iter_mut() {
             let Some(text) = block.get("text").and_then(Value::as_str) else {
                 continue;
@@ -272,29 +212,6 @@ impl Rewriter {
     }
 }
 
-/// `preview_act, preview_open` -> `preview_*`, `t3_preview_list, t3_preview_close`
-/// -> `t3_preview_*`; single names stay as they are.
-fn families(tools: &[&str]) -> String {
-    let prefix = |t: &str| {
-        let keep = if t.starts_with("t3_") { 2 } else { 1 };
-        t.split('_').take(keep).collect::<Vec<_>>().join("_")
-    };
-    let mut out: Vec<String> = Vec::new();
-    for t in tools {
-        let p = prefix(t);
-        let shared = tools.iter().filter(|o| prefix(o) == p).count() > 1;
-        let name = if shared {
-            format!("`{p}_*`")
-        } else {
-            format!("`{t}`")
-        };
-        if !out.contains(&name) {
-            out.push(name);
-        }
-    }
-    out.join(", ")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -360,23 +277,26 @@ mod tests {
                 "T3 tools may load late.",
                 "### Visuals and preview",
                 "`html_render`",
-                "T3 tools not declared directly, such as `html_*`, `preview_*`",
-                "`tool_search`",
+                "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly.",
                 "</t3_code_instructions>",
             ],
         );
         assert!(!out.contains("\n\n\n"));
     }
 
+    /// The wrapper never writes instructions: every sentence it sends is T3's,
+    /// and agent mode changes nothing in the text.
     #[test]
-    fn agent_mode_points_to_call_mcp_tool() {
+    fn instructions_are_only_removed_from() {
         let mut r = rewriter(USER_DENY);
-        r.t3_server_in_profile = true;
         let out = r.instructions(INSTRUCTIONS, &mut Vec::new());
-        assert_has(
-            &out,
-            &["are on MCP server `t3-code`: call_mcp_tool with ToolName `tool_search`"],
-        );
+        for line in out.lines() {
+            for sentence in line.split(". ") {
+                assert!(INSTRUCTIONS.contains(sentence), "not T3's text: {sentence}");
+            }
+        }
+        r.t3_server_in_profile = true;
+        assert_eq!(r.instructions(INSTRUCTIONS, &mut Vec::new()), out);
     }
 
     #[test]
@@ -508,41 +428,12 @@ mod tests {
     }
 
     #[test]
-    fn workspace_hint_goes_in_the_first_prompt_only() {
-        let mut r = rewriter(USER_DENY);
-        r.workspace_hint = true;
-        r.rewrite(&session_new()).unwrap();
-        let first = parse(&r.rewrite(&prompt("hello")).unwrap());
-        assert_eq!(
-            first.pointer("/params/prompt/0/text").unwrap(),
-            "<workspace>/work/app</workspace>\nhello"
-        );
-        assert!(r.rewrite(&prompt("again")).is_none());
-    }
-
-    #[test]
     fn other_lines_pass_untouched() {
-        let mut r = rewriter(USER_DENY);
+        let r = rewriter(USER_DENY);
         assert!(r
             .rewrite(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\"}\n")
             .is_none());
         assert!(r.rewrite(b"not json \"session/new\"\n").is_none());
         assert!(r.rewrite(&prompt("no instructions here")).is_none());
-    }
-
-    #[test]
-    fn families_collapse_shared_prefixes() {
-        let tools = [
-            "preview_act",
-            "preview_open",
-            "t3_preview_list",
-            "t3_preview_close",
-            "html_render",
-            "send_to_user",
-        ];
-        assert_eq!(
-            families(&tools),
-            "`preview_*`, `t3_preview_*`, `html_render`, `send_to_user`"
-        );
     }
 }

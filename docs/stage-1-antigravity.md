@@ -36,7 +36,7 @@ mainAgent: true
 inheritMcp: true
 ---
 
-# Identity
+# identity
 
 You are Antigravity, a powerful agentic AI assistant.
 You are working with a USER to solve their task.
@@ -47,7 +47,7 @@ The USER will send you requests, which you must always prioritize addressing. Us
 - **`mainAgent: true`** shows the agent in the desktop app's agent dropdown.
 - **`inheritMcp: true`** gives the agent the MCP servers in `mcp_config.json`.
 - **No `excludeDefaultComponents`.** With `excludeDefaultComponents: true`, the agent loses every stock section, including the list of skills, so the model can never pick a skill by itself. Without it, the agent keeps the stock sections in their original wording, and they update with the app.
-- **The body** replaces the stock `identity` section, so it is that section copied word for word. It has no other rules, because the earlier ones repeated stock sections: code reading (`guidelines`), keeping unrelated comments (`guidelines`), not claiming unchecked results (`guidelines`), short replies and file links (`communication_style`), not polling (`messaging`), and running a copy of itself (`subagents`).
+- **The body** replaces the stock `identity` section, so it is that section copied word for word. Its heading is `# identity`, lowercase like the stock section's name, and the prompt shows it as `<identity>`. It has no other rules, because the earlier ones repeated stock sections: code reading (`guidelines`), keeping unrelated comments (`guidelines`), not claiming unchecked results (`guidelines`), short replies and file links (`communication_style`), not polling (`messaging`), and running a copy of itself (`subagents`).
 - **The name.** `antigravity` describes the agent without calling it a coding agent; it's used for other work too. `main` was dropped because the desktop already labels the built-in agent as the main agent. Names of built-in agents (`self`, `research`, `browser`, `image-generator`) are rejected.
 
 ## Using it
@@ -126,6 +126,8 @@ The built-in agent on the desktop has 21 tools: the 9 kept, the 3 MCP tools and 
 | Tool | ~Tokens | Why it's allowed |
 | --- | --- | --- |
 | `call_mcp_tool`, `list_resources`, `read_resource` | 255 | They come with `inheritMcp: true` while at least one MCP server is enabled. None is enabled now, so they're absent. `inheritMcp` stays on so a server you enable later works without editing the agent, and because stage 2 delivers T3's tools through `call_mcp_tool`. |
+
+A custom agent gets MCP tools lazily: `<mcp_servers>` lists each server's tools under `Lazy:`, and the agent reads a tool's schema from `<appDataDir>\mcp\<server>\<tool>.json` and calls it with `call_mcp_tool`. The built-in agent gets servers passed over ACP eagerly, as declared tools named `mcp_<server>_<tool>`. The switch is agy's internal `McpToolConfig.enable_lazy_load`; no file setting reaches it.
 
 ### Removed
 

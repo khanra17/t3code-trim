@@ -26,7 +26,6 @@ pub struct Config {
     pub agent: Option<String>,
     pub link_agents: bool,
     pub t3_mcp_in_agent: bool,
-    pub workspace_hint: bool,
     pub acp_args: Vec<String>,
 }
 
@@ -82,7 +81,6 @@ fn from_json(json: &Value, var: impl Fn(&str) -> Option<String>) -> Config {
         agent: var("AGENT").or_else(|| string("agent")),
         link_agents: flag("linkAgents", true),
         t3_mcp_in_agent: flag("t3McpInAgent", true),
-        workspace_hint: flag("workspaceHint", false),
         acp_args: list("acpArgs"),
     }
 }
@@ -102,7 +100,7 @@ mod tests {
         assert_eq!(c.agent.as_deref(), Some("antigravity"));
         assert_eq!(c.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]);
         assert_eq!(c.acp_args, ["--x", "1"]);
-        assert!(c.link_agents && c.t3_mcp_in_agent && !c.workspace_hint && !c.disable);
+        assert!(c.link_agents && c.t3_mcp_in_agent && !c.disable);
         assert!(c.target.is_none() && c.log.is_none());
     }
 

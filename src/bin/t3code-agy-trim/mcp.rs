@@ -3,8 +3,9 @@
 //!
 //! The wrapper puts itself in front of T3's `t3-code` MCP server (a stdio bridge)
 //! and relays newline-delimited JSON-RPC both ways, changing only:
-//! - `tools/list` results: denied tools are removed, and `tool_search`'s
-//!   description lists only the T3 tool families still allowed;
+//! - `tools/list` results: denied tools are removed, and the tool descriptions
+//!   go through the instruction filter, which drops sentences naming denied
+//!   tools, such as `tool_search`'s list of T3 tool families;
 //! - `tools/call` results of `tool_search`: denied tools are removed;
 //! - `tools/call` requests for a denied tool, directly or through `tool_call`:
 //!   answered here with an error instead of reaching T3.
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{json, Value};
-use t3code_trim::filter::Policy;
+use t3code_trim::filter::{self, Policy};
 use t3code_trim::{sys, t3};
 
 use crate::{acp, config, NAME};
@@ -243,13 +244,13 @@ fn outbound(
         Pending::List => {
             let tools = result.get_mut("tools")?.as_array_mut()?;
             without_denied(policy, tools);
-            let allowed = t3::allowed_deferred(policy);
             for t in tools.iter_mut() {
-                if t.get("name").and_then(Value::as_str) == Some("tool_search") {
-                    t["description"] = Value::String(format!(
-                        "Find T3 Code tools you do not have yet: {}. Pass the returned tool's name and your arguments to tool_call.",
-                        allowed.join(", ")
-                    ));
+                let Some(description) = t.get("description").and_then(Value::as_str) else {
+                    continue;
+                };
+                let (kept, dropped) = filter::filter(policy, description);
+                if !dropped.is_empty() {
+                    t["description"] = Value::String(kept.trim_end().to_string());
                 }
             }
         }
@@ -328,15 +329,26 @@ mod tests {
         let (p, pending) = (policy(), Mutex::default());
         let list = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" });
         assert!(answered(inbound(&p, &pending, &line(list))).is_none());
+        // T3's own description, from apps/server/src/mcp/toolkits/toolSearch/tools.ts.
+        let t3_description = "Find T3 Code tools you do not have yet. If tool_call is available, pass it the returned tool's name and your arguments. Otherwise search loads the tools so you can call them by name. Search by name or purpose: threads (t3_thread_*), projects (t3_project_*), worktrees, preview_* browser, device_*, html_preview/html_render, schedule_task, pull requests and guides, attachments, request_secret, environment links. Exact names work too.";
         let result = json!({ "jsonrpc": "2.0", "id": 7, "result": { "tools": [
-            { "name": "delegate_task" }, { "name": "tool_search", "description": "x" }, { "name": "tool_call" }
+            { "name": "delegate_task" },
+            { "name": "tool_search", "description": t3_description },
+            { "name": "tool_call", "description": "Run a T3 tool found with tool_search." }
         ] } });
         let out: Value =
             serde_json::from_slice(&outbound(&p, &pending, &line(result)).unwrap()).unwrap();
         let tools = out["result"]["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 2);
-        let description = tools[0]["description"].as_str().unwrap();
-        assert!(description.contains("html_render") && !description.contains("t3_thread_read"));
+        // Only removed: the sentence naming denied tools goes, the rest is T3's text.
+        assert_eq!(
+            tools[0]["description"],
+            "Find T3 Code tools you do not have yet. If tool_call is available, pass it the returned tool's name and your arguments. Otherwise search loads the tools so you can call them by name."
+        );
+        assert_eq!(
+            tools[1]["description"],
+            "Run a T3 tool found with tool_search."
+        );
 
         let search = json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "tool_search", "arguments": { "query": "thread" } } });
         assert!(answered(inbound(&p, &pending, &line(search))).is_none());

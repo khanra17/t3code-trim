@@ -62,7 +62,6 @@ Each option has the same name everywhere: a `--trim-` launch argument for Claude
 | agent | | `"agent"` | `AGENT` | A custom agent from `~/.gemini/config/agents`, the one the desktop app and CLI use. Leave it out to keep Antigravity's built-in agent. |
 | linkAgents | | `"linkAgents"` | | Link the T3 profile's `config/agents` to `~/.gemini/config/agents`. Default `true`. |
 | t3McpInAgent | | `"t3McpInAgent"` | | With `agent`, serve T3's tools from the profile's `mcp_config.json`. Default `true`. |
-| workspaceHint | | `"workspaceHint"` | | With `agent`, add `<workspace>path</workspace>` to a new session's first prompt. Only an agent with `excludeDefaultComponents: true` needs it, because it gets no workspace information. Default `false`. |
 | acpArgs | | `"acpArgs"` | | Extra arguments for `agy acp`, such as `--cloud_code_endpoint` for a [capture](docs/inspecting.md#stage-2-what-t3-code-sends). |
 
 Variables are `T3CODE_CLAUDE_TRIM_<name>` and `T3CODE_AGY_TRIM_<name>`, for example `T3CODE_AGY_TRIM_DENY`. A `deny` variable adds to the list; the others are overridden by launch arguments for Claude Code and override the file for Antigravity. `T3CODE_AGY_TRIM_CONFIG` names a different options file.
@@ -112,18 +111,18 @@ T3 adds three things to an Antigravity session, and the wrapper filters each:
 
 | T3 addition | Where | What the wrapper does |
 | --- | --- | --- |
-| `<t3_code_instructions>` | Text of a `session/prompt` | Removes lines and sentences about denied tools and about Claude Code's tools, which Antigravity doesn't have. Rewrites the paragraph on deferred tools to list only the allowed ones. |
+| `<t3_code_instructions>` | Text of a `session/prompt` | Removes lines and sentences about denied tools and about Claude Code's tools, which Antigravity doesn't have. |
 | `<pull_request_linking>` | `_meta.antigravity.systemPrompt.append` | Filtered the same way. Removed when nothing is left. |
-| `t3-code` MCP server | `mcpServers` in the session requests | Runs it through the wrapper, which hides denied tools from `tools/list` and `tool_search` and refuses calls to them, including calls through `tool_call`. Removed when every T3 tool is denied. |
+| `t3-code` MCP server | `mcpServers` in the session requests | Runs it through the wrapper, which hides denied tools from `tools/list` and `tool_search`, filters the tool descriptions like the instructions, and refuses calls to denied tools, including calls through `tool_call`. Removed when every T3 tool is denied. |
 
 With `agent` set, it also:
 
 - adds `--agent <name>` and links T3's private profile to your agents. T3 runs `agy` with its own `GEMINI_HOME`, and an agent name `agy` can't find silently falls back to the built-in agent;
-- moves T3's MCP server into the profile's `mcp_config.json`, because custom agents ignore MCP servers passed over ACP. The file is your `~/.gemini/config/mcp_config.json` plus a `t3-code` entry that starts T3's bridge through the wrapper. The entry holds no secrets: the bridge reads the thread's endpoint and token from the environment T3 gives `agy`. The agent then reaches T3's tools with `call_mcp_tool`, and the rewritten instructions say how.
+- moves T3's MCP server into the profile's `mcp_config.json`, because custom agents ignore MCP servers passed over ACP. The file is your `~/.gemini/config/mcp_config.json` plus a `t3-code` entry that starts T3's bridge through the wrapper. The entry holds no secrets: the bridge reads the thread's endpoint and token from the environment T3 gives `agy`. The agent then reaches T3's tools with `call_mcp_tool`, as it does any MCP server's.
 
 ## How the instructions are filtered
 
-Both wrappers use the same filter. It goes by tool names rather than exact wording, so small changes to T3's text don't break it:
+Both wrappers use the same filter. It only removes: every sentence that reaches the model is T3's or the harness's own, so new wording from T3, Claude Code or Antigravity comes through as written. It goes by tool names rather than exact wording, so small changes to T3's text don't break it:
 
 - A line whose topic is a removed tool is dropped. Elsewhere, a sentence that names a removed tool is dropped along with the sentences that continue it.
 - A line about a T3 feature whose tools are all removed, such as threads or pull requests, is dropped.

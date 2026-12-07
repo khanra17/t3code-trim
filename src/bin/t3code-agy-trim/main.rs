@@ -71,7 +71,6 @@ fn main() {
                     r.t3_server_in_profile = profile::write_mcp_config(dir);
                 }
             }
-            r.workspace_hint = config.workspace_hint;
             agent_mode = true;
         }
         if agent_mode || !config.deny.is_empty() {
@@ -137,7 +136,7 @@ fn has_agent_flag(args: &[OsString]) -> bool {
 }
 
 /// Relays stdin to agy line by line, rewriting T3's session and prompt requests.
-fn relay_stdin(mut out: std::process::ChildStdin, mut rewriter: Rewriter) {
+fn relay_stdin(mut out: std::process::ChildStdin, rewriter: Rewriter) {
     let stdin = io::stdin();
     let mut reader = BufReader::with_capacity(64 * 1024, stdin.lock());
     let mut line = Vec::new();
@@ -168,7 +167,6 @@ next to it or {ENV}* variables:
   agent          AGENT      custom agent for `agy acp`, from ~/.gemini/config/agents
   linkAgents     link the T3 profile's config/agents to ~/.gemini/config/agents (default true)
   t3McpInAgent   with an agent, serve T3's tools from the profile's mcp_config.json (default true)
-  workspaceHint  with an agent, add <workspace> to a new session's first prompt (default false)
   acpArgs        extra arguments for `agy acp`, such as --cloud_code_endpoint for a capture
 {ENV}CONFIG names another options file. The first four are t3code-claude-trim's --trim-* options.
 

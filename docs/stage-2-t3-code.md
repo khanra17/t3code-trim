@@ -15,11 +15,28 @@ Claude Code reads your settings inside T3 too, so stage 1 carries over by itself
 
 ### Antigravity
 
-- **Instructions** in a `<t3_code_instructions>` block at the start of the first prompt, sent again when the mode or tools change.
-- **`<pull_request_linking>`** as `_meta.antigravity.systemPrompt.append`.
-- **Tools** on the `t3-code` MCP server. Only the orchestration tools, `tool_search` and `tool_call` are declared directly; the rest are reached through those two.
+ACP has no system prompt field T3 could fill, so T3 sends most of its text as part of your message ("ACP lacks system/developer fields" in [`orchestrationInstructions.ts`](https://github.com/pingdotgg/t3code/blob/main/packages/provider-core/src/server/orchestrationInstructions.ts)):
+
+- **Instructions** in a `<t3_code_instructions>` block, before your message, which T3 wraps in `<user_request>`. It goes with the first message, and again only when the interaction mode, the T3 tools, the device tools or their exposure change; not with every message. Topics: the interaction mode, the shared browser, devices, the same orchestration text Claude Code gets, deferred tools, and a terminal fallback.
+- **`<runtime_info>`** after your message: you run in T3 Code, on which model, and files can be embedded.
+- **`<pull_request_linking>`** as `_meta.antigravity.systemPrompt.append`. It's the only T3 text in Antigravity's system prompt (`sessionSystemPromptAppend` in `AntigravityAdapterV2.ts`).
+- **Tools** on the `t3-code` MCP server. Only the orchestration tools, `tool_search` and `tool_call` are offered directly; the rest are reached through those two.
+
+So T3's part looks small in an Antigravity capture: it isn't in the system prompt, and the system prompt's one T3 piece, `<pull_request_linking>`, is removed by the deny list.
 
 Stage 1 doesn't carry over by itself. T3 never passes `--agent` and runs `agy` with a private `GEMINI_HOME` that doesn't contain your agents, so a stock T3 thread uses the built-in agent. The wrapper adds the agent.
+
+Captured with the prompt `Reply with just the word: ok`:
+
+| | Stock T3 | Stage 2 |
+| --- | --- | --- |
+| Prompt tokens | 13,310 | 6,810 |
+| T3 text in the system prompt | `<pull_request_linking>`, about 300 tokens | None |
+| `t3-code` in `<mcp_servers>` | `tool_search`, `tool_call` under `Eager:` | `tool_search`, `tool_call` under `Lazy:` |
+| Tools | 19: the built-in 15, `mcp_t3-code_tool_search`, `mcp_t3-code_tool_call`, `list_resources`, `read_resource` | 12: the agent's 9, `call_mcp_tool`, `list_resources`, `read_resource` |
+| `<t3_code_instructions>` in the message | About 1,500 tokens | About 540 tokens |
+
+`call_mcp_tool`, `list_resources` and `read_resource` aren't in the stage-1 captures because no MCP server is enabled there. In T3, the wrapper puts T3's server in the profile's `mcp_config.json`, which gives the agent those three tools, and a custom agent reaches MCP tools lazily, through `call_mcp_tool`. The built-in agent gets T3's server over ACP and declares `tool_search` and `tool_call` directly instead.
 
 ## The deny list
 
@@ -59,7 +76,9 @@ A T3 tool added in an update belongs to no group until the catalog in `src/t3.rs
 
 ## Instructions
 
-The filter drops whatever is about a denied tool. These are the topics in T3's instructions and what the deny list above leaves, from the samples in `tests/fixtures`. "Removed" names the group or reason.
+The filter drops whatever is about a denied tool. Neither wrapper writes instruction text: what reaches the model is T3's own text minus what the filter drops, so when T3 rewords something, the new wording comes through. A sentence naming a denied tool goes as a whole, even if it also says something useful about allowed tools.
+
+These are the topics in T3's instructions and what the deny list above leaves, from the samples in `tests/fixtures`. "Removed" names the group or reason.
 
 ### Claude Code: `appendSystemPrompt`
 
@@ -88,7 +107,7 @@ The filter drops whatever is about a denied tool. These are the topics in T3's i
 
 ### Antigravity: `<t3_code_instructions>` and the system prompt append
 
-5,973 bytes become 2,039.
+5,973 bytes become 1,936.
 
 | Part | Topic | Status |
 | --- | --- | --- |
@@ -97,9 +116,15 @@ The filter drops whatever is about a denied tool. These are the topics in T3's i
 | `## T3 Code orchestration` | The same lines as for Claude Code, with the same results | As above |
 | | Use your native subagent tool for your own provider | Removed: it names Claude Code's and Codex's tools, which Antigravity doesn't have |
 | `### Visuals and preview` | As for Claude Code | Kept |
-| Deferred T3 tools | Which tools to reach through `tool_search` and `tool_call` | Rewritten to list only the allowed tools; with `agent` set, to reach them through `call_mcp_tool` |
+| Deferred T3 tools | Only the orchestration tools, `tool_search` and `tool_call` are declared directly | Kept |
+| | Reach the other T3 tools with `tool_search` and `tool_call` | Removed: its examples name denied tools (`delegate_task`, `t3_thread_*`, …) |
 | ACP fallback | Call the orchestration tools from a terminal when T3's tools are missing | Removed: `orchestration` |
+| `<runtime_info>`, after your message | You run in T3 Code, on which model; files can be embedded | Kept |
 | `<pull_request_linking>` (system prompt append) | Link each PR and issue you work on | Removed: `pull-requests`, `issues` |
+
+Without the how-to sentence, the agent still finds T3's tools: `<mcp_servers>` lists `tool_search` and `tool_call`, and their schemas, with T3's descriptions, say how to use them. Checked in a T3 thread asked for a chart: the agent read both schemas, found `html_preview` with `tool_search`, and drew the chart with `html_preview` and `html_render`, all through `call_mcp_tool`.
+
+The MCP filter treats T3's tool descriptions the same way. `tool_search`'s description loses its sentence listing T3's tool families, which names denied ones, and keeps the rest.
 
 ## Claude Code in T3
 
@@ -132,13 +157,9 @@ With this config the wrapper:
 1. adds `--agent antigravity` and links T3's profile to `~/.gemini/config/agents`;
 2. moves T3's MCP server into the profile's `mcp_config.json`, because custom agents ignore servers passed over ACP. The agent then reaches T3's tools through `call_mcp_tool`, which `inheritMcp: true` provides;
 3. filters `<t3_code_instructions>` and removes `<pull_request_linking>`, as in [Instructions](#instructions);
-4. filters the MCP server so denied tools are neither listed, found by `tool_search` nor callable through `tool_call`.
+4. filters the MCP server so denied tools are neither listed, found by `tool_search` nor callable through `tool_call`. A call to a denied tool gets the error "The T3 tool `<name>` is turned off here." That tool result is the only text the wrapper writes.
 
-### Measurements so far
-
-With an earlier, fully custom agent (`excludeDefaultComponents: true`), the first request of a T3 thread dropped from 14,395 to 4,085 prompt tokens. That run checked that the agent created a file at the right absolute path, found `html_preview` through `tool_search`, got nothing back for the denied `t3_thread_launch`, and ran a subagent.
-
-The current `antigravity` agent keeps the stock sections: 5,760 prompt tokens outside T3, so expect more than 4,085 inside it. It hasn't been measured in T3 yet.
+The [capture](#antigravity) above, 13,310 prompt tokens for stock T3 and 6,810 for stage 2, was taken before the wrapper stopped writing text. Back then it replaced T3's deferred-tools paragraph with its own sentence, about 75 tokens. Now T3's first sentence of that paragraph stays, about 26 tokens, and the block is about 490 tokens.
 
 ### Things to know
 
