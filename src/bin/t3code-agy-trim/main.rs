@@ -1,10 +1,12 @@
-//! `agy`: a pass-through wrapper for Antigravity's `agy`, set as T3 Code's
-//! Antigravity binary path. T3 Code only accepts a custom binary named `agy` or
-//! `antigravity`, so it builds as `agy`.
+//! t3code-agy-trim: a pass-through wrapper for Antigravity's `agy`, set as T3
+//! Code's Antigravity binary path. T3 Code runs a custom binary only if it is
+//! named `agy` or `antigravity`, so this wrapper's executable is `agy`.
 //!
 //! T3 Code starts `agy acp --gemini-dir <profile> --app-data-dir antigravity-acp`
-//! and has no launch-arguments setting for Antigravity, so options come from
-//! `agy-trim.json` next to this executable and $AGYTRIM_* variables (config.rs).
+//! and has no launch arguments for Antigravity, so the options that
+//! t3code-claude-trim takes as `--trim-*` arguments come from
+//! `t3code-agy-trim.json` next to this executable and T3CODE_AGY_TRIM_*
+//! variables (config.rs).
 //!
 //! For `agy acp` it:
 //! - filters T3's `<t3_code_instructions>` block in each `session/prompt` and
@@ -14,8 +16,7 @@
 //!   that agent is found and still reaches T3's tools (profile.rs).
 //!
 //! Every other subcommand (`usage`, `models`, ...) and every other byte passes
-//! through unchanged, and stdout and stderr are inherited. $AGYTRIM_DISABLE=1
-//! turns everything off.
+//! through unchanged, and stdout and stderr are inherited.
 
 mod acp;
 mod config;
@@ -33,7 +34,9 @@ use std::thread;
 use t3code_trim::{sys, t3};
 
 use acp::Rewriter;
-use config::Config;
+
+pub const NAME: &str = "t3code-agy-trim";
+pub const ENV: &str = "T3CODE_AGY_TRIM_";
 
 fn main() {
     let mut args: Vec<OsString> = env::args_os().skip(1).collect();
@@ -44,19 +47,14 @@ fn main() {
         _ => {}
     }
 
-    let disabled = env::var_os("AGYTRIM_DISABLE").is_some_and(|v| v == "1");
-    let config = if disabled {
-        Config::default()
-    } else {
-        config::load()
-    };
+    let config = config::load();
     let is_acp = args.first().is_some_and(|a| a == "acp");
     let mut rewriter = None;
 
-    if is_acp && !disabled {
+    if is_acp && !config.disable {
         let gemini_dir = profile::flag_value(&args, "--gemini-dir").map(PathBuf::from);
         // T3's private profile otherwise has none of your agents, for the agent
-        // set here or as subagents of the stock agent.
+        // set here or as subagents of the built-in agent.
         if let (true, Some(dir)) = (config.link_agents, &gemini_dir) {
             profile::link_agents(dir);
         }
@@ -68,7 +66,7 @@ fn main() {
             // Custom agents ignore MCP servers passed over ACP, so T3's server goes
             // in the profile's mcp_config.json instead. Only inside T3, which sets
             // the variables the bridge needs.
-            if config.t3_mcp && env::var_os("T3_ACP_MCP_NODE").is_some() {
+            if config.t3_mcp_in_agent && env::var_os("T3_ACP_MCP_NODE").is_some() {
                 if let Some(dir) = &gemini_dir {
                     r.t3_server_in_profile = profile::write_mcp_config(dir);
                 }
@@ -76,11 +74,15 @@ fn main() {
             r.workspace_hint = config.workspace_hint;
             agent_mode = true;
         }
-        args.extend(config.acp_args.iter().map(OsString::from));
         if agent_mode || !config.deny.is_empty() {
             r.log = config.log.clone();
             rewriter = Some(r);
         }
+    }
+    // Like the launch arguments t3code-claude-trim passes on, these apply even
+    // with `disable`, so stock T3 can be captured through the same wrapper.
+    if is_acp {
+        args.extend(config.acp_args.iter().map(OsString::from));
     }
 
     let target = config
@@ -88,7 +90,7 @@ fn main() {
         .clone()
         .or_else(profile::t3_managed_agy)
         .unwrap_or_else(|| {
-            eprintln!("agy (t3code-trim): no agy found; set \"target\" in agy-trim.json");
+            eprintln!("{NAME}: no agy found; set \"target\" in {NAME}.json");
             exit(127);
         });
 
@@ -107,10 +109,7 @@ fn main() {
     {
         Ok(child) => child,
         Err(err) => {
-            eprintln!(
-                "agy (t3code-trim): cannot start {}: {err}",
-                target.display()
-            );
+            eprintln!("{NAME}: cannot start {}: {err}", target.display());
             exit(127);
         }
     };
@@ -157,20 +156,23 @@ fn relay_stdin(mut out: std::process::ChildStdin, mut rewriter: Rewriter) {
 
 fn print_help() {
     println!(
-        "agy (t3code-trim {}): runs Antigravity's agy for T3 Code with your custom agent and without the T3 tools you deny
+        "{NAME} {}: runs Antigravity's agy without the T3 Code tools you deny and T3's instructions about them, optionally with your custom agent
 
-Set this agy as T3 Code's Antigravity binary path. Options, in agy-trim.json next to it:
-  agent          custom agent for `agy acp`, from ~/.gemini/config/agents
-  trimDeny       groups, T3 tool names or patterns to remove (as in t3code-claude-trim --trim-deny)
-  target         the real agy (default: T3 Code's managed Antigravity runtime)
+Set this agy as T3 Code's Antigravity binary path. Options, as keys in {NAME}.json
+next to it or {ENV}* variables:
+  deny           DENY       groups, T3 tool names or deny patterns to remove
+  target         TARGET     the real agy (default: T3 Code's managed Antigravity runtime)
+  log            LOG        append what each rewrite removed to this file
+  disable        DISABLE=1  pass everything through unchanged, but still add acpArgs
+  agent          AGENT      custom agent for `agy acp`, from ~/.gemini/config/agents
   linkAgents     link the T3 profile's config/agents to ~/.gemini/config/agents (default true)
   t3McpInAgent   with an agent, serve T3's tools from the profile's mcp_config.json (default true)
   workspaceHint  with an agent, add <workspace> to a new session's first prompt (default false)
-  acpArgs        extra arguments for `agy acp`
-  log            file to append what each rewrite removed to
-Environment: AGYTRIM_CONFIG, AGYTRIM_AGENT, AGYTRIM_DENY, AGYTRIM_TARGET, AGYTRIM_LOG, AGYTRIM_DISABLE=1
+  acpArgs        extra arguments for `agy acp`, such as --cloud_code_endpoint for a capture
+{ENV}CONFIG names another options file. The first four are t3code-claude-trim's --trim-* options.
 
-  --trim-preview <file>  print a captured <t3_code_instructions> block as it would be sent
+  --trim-preview <file>  print a captured <t3_code_instructions> block as it would be filtered, then exit
+  --trim-help            show this help
 
 Groups:",
         env!("CARGO_PKG_VERSION")

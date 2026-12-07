@@ -89,7 +89,11 @@ pub fn write_mcp_config(gemini_dir: &Path) -> bool {
     if fs::read_to_string(&path).is_ok_and(|current| current == text) {
         return true;
     }
-    let tmp = dir.join(format!("mcp_config.json.agytrim-{}", std::process::id()));
+    let tmp = dir.join(format!(
+        "mcp_config.json.{}-{}",
+        crate::NAME,
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).is_ok()
         && fs::write(&tmp, &text).is_ok()
         && fs::rename(&tmp, &path).is_ok()

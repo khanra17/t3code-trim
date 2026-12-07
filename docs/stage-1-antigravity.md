@@ -59,19 +59,56 @@ If the name is wrong or `agent.md` doesn't parse, Antigravity silently runs the 
 
 ## Result
 
-Desktop 2.38.0, no project open, prompt `Reply with just the word: ok`. Token counts are Gemini's own `usageMetadata`:
+Prompt `Reply with just the word: ok`. Token counts are Gemini's own `usageMetadata`.
 
-| Agent | Prompt tokens |
+| Run | Built-in agent | `antigravity` |
+| --- | --- | --- |
+| CLI 1.5.25 over ACP, Gemini 4 Hydrogen High, a small git repository, measured as in [Inspecting](inspecting.md) | 10,274 | 5,760 |
+| Desktop 2.38.0, no project open, with an earlier body that had its own rules | 14,859 | 6,412 |
+
+On the desktop, the same tools with `excludeDefaultComponents: true` came to 3,384.
+
+## Built-in and stage 1, item by item
+
+Every name below is copied from the CLI captures. The desktop adds the items marked desktop only. Sizes are estimated at 4 characters per token.
+
+### Tools
+
+| Status | Tools |
 | --- | --- |
-| Built-in | 14,859 |
-| These tools, stock sections, earlier body with rules | 6,412 |
-| These tools, `excludeDefaultComponents: true` | 3,384 |
+| Removed | `swarm` (1,244), `update_steps` (574), `schedule` (499), `run_workflow` (425), `define_subagent` (225), `ask_question` (218) |
+| Removed, desktop only | `search_marketplace` (517), `update_focus` (223), `list_plugin_accounts` (210) |
+| Kept | `edit_file`, `run_command`, `write_file`, `invoke_subagent`, `manage_task`, `read_file`, `manage_subagents`, `send_message`, `search_web` |
+| Kept, only while an MCP server is enabled | `call_mcp_tool`, `list_resources`, `read_resource` |
 
-The final body is shorter than the one in the 6,412 run. It hasn't been measured again.
+### Prompt sections
 
-## Tools
+| Section | Topics | Desktop | CLI | Stage 1 |
+| --- | --- | --- | --- | --- |
+| `identity` | Antigravity, working with the user, `<USER_REQUEST>` tags | 74 | 74 | Replaced by the body, the same text |
+| `guidelines` | Keep unrelated comments; never bypass access controls or CAPTCHAs; `efficient_code_reading`; `code_quality`; `final_answer_accuracy` | 1,097 | 1,098 | Kept |
+| `communication_style` | Concise replies; ask when unsure; clickable file links | 307 | 115 | Kept |
+| `messaging` | Messages and background results arrive by themselves; don't poll | 219 | 219 | Kept |
+| `user_information` | OS, workspace folders, paths | 209 | 206 | Kept |
+| `artifacts` | When to use artifacts; alerts, Mermaid, file links, carousels; where scratch files go | 951 | 883 | Kept, unwanted |
+| `mcp_servers` | Enabled MCP servers and their tools | 117 | 90 | Kept |
+| `subagents` | Invoking and messaging subagents; the available types | 2,108 | 457 | Kept, shorter (251): only custom agents |
+| `skills` | The available skills | 1,620 | 842 | Kept, shorter (162): only your skills |
+| `conversation_transcript` | Where the transcript files are; finding subagents in them; conversation links | 124 | 124 | Gone |
+| `slash_commands` | When to suggest `/goal`, `/compact`, `/schedule`, `/browser`, `/plan`, `/grill-me`, `/teamwork`, `/learn`, `/boost` | 382 | 382 | Gone |
+| `cli_overrides` | No `sidecar://` links; no references to the desktop UI | | 122 | Gone |
+| `featured_plugins` | Plugin marketplace suggestions | 1,233 | | Gone |
 
-The built-in agent on the desktop has 21 tools. Sizes are estimated at 4 bytes per token.
+### Lists inside the sections
+
+| List | Built-in agent (CLI) | `antigravity` |
+| --- | --- | --- |
+| Skills | `agy-customizations`, `antigravity-guide`, `conversations`, `run-workflow`, `swarm_monitor`, `swarm_pane`, `unslop` | `unslop` |
+| Subagents | `self`, `research`, `image-generator`, `antigravity`; the desktop adds `browser` | `antigravity` |
+
+## Why each tool is kept or removed
+
+The built-in agent on the desktop has 21 tools: the 9 kept, the 3 MCP tools and the 9 removed below. The CLI has 15, without the MCP tools and the three desktop-only ones.
 
 `tools:` is an allowlist, so a tool added in an update never reaches this agent by itself. That's safe, but a useful new tool can go unnoticed. See [After an update](#after-an-update).
 
@@ -95,14 +132,14 @@ The built-in agent on the desktop has 21 tools. Sizes are estimated at 4 bytes p
 | Tool | ~Tokens | What it does | Why it's removed |
 | --- | --- | --- | --- |
 | `swarm` | 1,244 | Runs a team of agents on a shared message board, for `/swarm` | Not used. |
-| `update_steps` | 599 | Draws a live checklist in the desktop app | Display only, and each update costs a tool call. |
-| `search_marketplace` | 517 | Searches the plugin marketplace | Plugin suggestions aren't wanted. |
+| `update_steps` | 574 | Draws a live checklist in the desktop app | Display only, and each update costs a tool call. |
+| `search_marketplace` | 517 | Searches the plugin marketplace (desktop) | Plugin suggestions aren't wanted. |
 | `schedule` | 499 | Timers and cron jobs that wake the agent, for `/schedule` and automations | Not used. |
 | `run_workflow` | 425 | Runs a Python script that fans work out to many agents | Its description says to read the built-in `run-workflow` skill first, and custom agents never get built-in skills. `invoke_subagent` covers fan-out. |
 | `define_subagent` | 225 | Creates a subagent type mid-conversation | Agents are defined as files, where you can read them. |
-| `update_focus` | 223 | Sets the one-line status shown while tool calls are collapsed | Display only. |
+| `update_focus` | 223 | Sets the one-line status shown while tool calls are collapsed (desktop) | Display only. |
 | `ask_question` | 218 | Multiple-choice questions in the UI | Questions in plain text are enough. |
-| `list_plugin_accounts` | 210 | Shows which plugin accounts are signed in | Plugins aren't used. |
+| `list_plugin_accounts` | 210 | Shows which plugin accounts are signed in (desktop) | Plugins aren't used. |
 
 Losing `update_steps` and `update_focus` means the desktop shows no checklist or status line for this agent.
 
@@ -115,25 +152,22 @@ Losing `update_steps` and `update_focus` means the desktop shows no checklist or
 
 Tool names from older versions are dropped silently: `list_dir`, `find_by_name`, `grep_search` and `read_url_content` no longer exist in 1.5.25, and `view_file`, `write_to_file` and `replace_file_content` are now `read_file`, `write_file` and `edit_file`.
 
-## Prompt sections
+## Why each section is kept or removed
 
-Sizes are from the built-in agent's desktop prompt, at 4 characters per token.
+A custom agent decides only the tools and the identity. The other sections follow from those, so "removed" below means the custom agent doesn't get the section.
 
-| Section | ~Tokens | In this agent | Why |
-| --- | --- | --- | --- |
-| `identity` | 74 | Replaced by the body | The body is the same text. |
-| `guidelines` | 1,097 | Kept | Code reading, comments, code quality and answer accuracy, in Google's wording. The code-quality part can't be removed on its own. |
-| `communication_style` | 307 | Kept | Concise replies and file links. |
-| `messaging` | 219 | Kept | Messages from subagents and background tasks arrive by themselves, so don't poll. |
-| `user_information` | 209 | Kept | OS, workspace and paths. |
-| `skills` | 1,620 | Only your skills | Custom agents never get Antigravity's built-in skills. |
-| `subagents` | 2,108 | Only custom agents | Present because `invoke_subagent` is listed. The built-in agent's version is mostly a policy for its browser subagent. |
-| `mcp_servers` | 117 | Follows enabled servers | None enabled now, so it's empty. |
-| `artifacts` | 951 | Kept, unwanted | Artifacts aren't used, but this section appeared in every custom-agent run whatever the tools, and only `excludeDefaultComponents` removes it, which would also remove the skills list. Skills won. |
-| `featured_plugins` | 1,233 | Gone | Marketplace suggestions, desktop only. Custom agents don't get it; checked on the desktop. |
-| `slash_commands` | 382 | Gone | Commands the model may suggest. You can still type them. |
-| `conversation_transcript` | 124 | Gone | Where the conversation's transcript file is. |
-| `cli_overrides` | | Gone | CLI only. |
+| Section | Why |
+| --- | --- |
+| `identity` | The body is the same text. |
+| `guidelines` | Code reading, comments, code quality and answer accuracy, in Google's wording. The code-quality part can't be removed on its own. |
+| `communication_style` | Concise replies and file links. |
+| `messaging` | Messages from subagents and background tasks arrive by themselves, so don't poll. |
+| `user_information` | OS, workspace and paths. |
+| `mcp_servers` | Follows the enabled servers. |
+| `subagents` | Present because `invoke_subagent` is listed. The built-in agent's desktop version is mostly a policy for its browser subagent. Its first paragraph still mentions `define_subagent`, which this agent doesn't have. |
+| `skills` | Custom agents never get Antigravity's built-in skills. |
+| `artifacts` | Artifacts aren't used, but this section appeared in every custom-agent run whatever the tools, and only `excludeDefaultComponents` removes it, which would also remove the skills list. Skills won. |
+| `conversation_transcript`, `slash_commands`, `cli_overrides`, `featured_plugins` | Custom agents don't get them. You can still type slash commands. |
 
 ## Skills
 
@@ -162,7 +196,7 @@ Invoking `antigravity` runs a copy of this agent: the same body and tools, plus 
 In `~/.gemini/config/mcp_config.json`:
 
 - **`playwriter` is deleted, and the `playwriter` skill is kept.** Both are the same npm package driving the same Chrome. The MCP server costs about 370 tokens in every request (its three tools and its `mcp_servers` entry), and the model reads its 14,000-token manual once per conversation before first use. The skill runs `npx playwriter` through `run_command`, costs nothing until you type `/playwriter`, and works in other harnesses.
-- **`notion` and `ticktick` are `disabled: true`**, with some of their tools in `disabledTools` too. The built-in agent's desktop prompt still listed them by name, without tools. The desktop also connected to both at startup; that wasn't looked into.
+- **`notion` and `ticktick` are `disabled: true`**, with some of their tools in `disabledTools` too. Disabled servers can still show up by name, without tools: the built-in agent's desktop prompt listed both, and the 1.5.25 CLI prompt lists `# ticktick` under `mcp_servers` for both agents. Deleting an entry would remove the line. The desktop also connected to both at startup; that wasn't looked into.
 
 ## Where each setting applies
 
@@ -190,6 +224,6 @@ So nobody tries these again:
 
 ## After an update
 
-1. Start a conversation with the built-in agent and ask it to list its tools. Compare them with the tables above.
-2. For each new tool, decide, add it to `tools:` if it's wanted, and record it here under Kept or Removed.
-3. Start a conversation with `antigravity` and ask for its tool list, to check that the agent still loads and that no listed tool was renamed or dropped.
+1. Capture the built-in agent and `antigravity` as in [Inspecting](inspecting.md), and `diff` them.
+2. Compare the tools, sections and lists with this page. For each new tool, decide, add it to `tools:` if it's wanted, and record it here under Kept or Removed.
+3. Check that the `antigravity` capture is a `custom_agent` request with the 9 tools above. If it's an `agent` request, the agent didn't load and Antigravity fell back to the built-in one.

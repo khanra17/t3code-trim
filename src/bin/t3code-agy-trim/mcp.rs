@@ -1,5 +1,5 @@
-//! MCP filter mode: `agy --agytrim-mcp <command> [args...]`, or
-//! `agy --agytrim-mcp --t3-bridge` from the profile's mcp_config.json.
+//! MCP filter mode: `agy --trim-mcp <command> [args...]`, or
+//! `agy --trim-mcp --t3-bridge` from the profile's mcp_config.json.
 //!
 //! The wrapper puts itself in front of T3's `t3-code` MCP server (a stdio bridge)
 //! and relays newline-delimited JSON-RPC both ways, changing only:
@@ -21,13 +21,13 @@ use serde_json::{json, Value};
 use t3code_trim::filter::Policy;
 use t3code_trim::{sys, t3};
 
-use crate::{acp, config};
+use crate::{acp, config, NAME};
 
-pub const FLAG: &str = "--agytrim-mcp";
+pub const FLAG: &str = "--trim-mcp";
 pub const BRIDGE_FLAG: &str = "--t3-bridge";
 /// Deny patterns for the filter, comma-separated, set by the wrapper in the
 /// server's environment when it rewrites T3's server entry.
-pub const DENY_ENV: &str = "AGYTRIM_MCP_DENY";
+pub const DENY_ENV: &str = "T3CODE_AGY_TRIM_MCP_DENY";
 
 #[derive(Clone, Copy)]
 enum Pending {
@@ -48,19 +48,17 @@ pub fn main(args: Vec<OsString>) -> ! {
         .collect();
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
-        eprintln!("agy (t3code-trim): {FLAG} needs a command");
+        eprintln!("{NAME}: {FLAG} needs a command");
         exit(2);
     };
     run(command, args.collect(), Vec::new(), deny);
 }
 
 /// The server in the profile's mcp_config.json: starts T3's ACP MCP bridge from
-/// the environment T3 gave this thread's agy, filtered by agy-trim.json.
+/// the environment T3 gave this thread's agy, filtered by t3code-agy-trim.json.
 fn bridge() -> ! {
     let Some(node) = env::var_os("T3_ACP_MCP_NODE") else {
-        eprintln!(
-            "agy (t3code-trim): T3_ACP_MCP_NODE is not set; this server only works inside T3 Code"
-        );
+        eprintln!("{NAME}: T3_ACP_MCP_NODE is not set; this server only works inside T3 Code");
         exit(2);
     };
     let mut args: Vec<OsString> = env::var_os("T3_ACP_MCP_ENTRYPOINT").into_iter().collect();
@@ -98,7 +96,7 @@ fn run(
         Ok(child) => child,
         Err(err) => {
             eprintln!(
-                "agy (t3code-trim): cannot start MCP server {}: {err}",
+                "{NAME}: cannot start MCP server {}: {err}",
                 command.to_string_lossy()
             );
             exit(127);

@@ -8,9 +8,18 @@ repository = "https://github.com/khanra17/t3code-trim"
 readme = "README.md"
 keywords = ["claude-code", "antigravity", "t3code", "system-prompt"]
 categories = ["command-line-utilities"]
-# Binaries, found by Cargo in src/bin:
-# - t3code-claude-trim: set as T3 Code's Claude binary path
-# - agy: set as T3 Code's Antigravity binary path (T3 accepts only `agy` or `antigravity`)
+autobins = false
+
+# One wrapper per harness, each in src/bin/<wrapper>.
+[[bin]]
+name = "t3code-claude-trim"
+path = "src/bin/t3code-claude-trim/main.rs"
+
+# T3 Code runs a custom Antigravity binary only if it is named `agy` or
+# `antigravity`, so t3code-agy-trim's executable is `agy`.
+[[bin]]
+name = "agy"
+path = "src/bin/t3code-agy-trim/main.rs"
 
 [dependencies]
 serde_json = "1"
