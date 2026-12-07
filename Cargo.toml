@@ -1,13 +1,16 @@
 [package]
-name = "t3code-claude-trim"
-version = "0.2.0"
+name = "t3code-trim"
+version = "0.3.0"
 edition = "2021"
-description = "Claude Code wrapper for T3 Code that removes the T3 tools you don't use and their system prompt instructions"
+description = "Wrappers for Claude Code and Antigravity in T3 Code that remove the T3 tools you don't use and their instructions"
 license = "MIT"
-repository = "https://github.com/khanra17/t3code-claude-trim"
+repository = "https://github.com/khanra17/t3code-trim"
 readme = "README.md"
-keywords = ["claude", "claude-code", "t3code", "system-prompt"]
+keywords = ["claude-code", "antigravity", "t3code", "system-prompt"]
 categories = ["command-line-utilities"]
+# Binaries, found by Cargo in src/bin:
+# - t3code-claude-trim: set as T3 Code's Claude binary path
+# - agy: set as T3 Code's Antigravity binary path (T3 accepts only `agy` or `antigravity`)
 
 [dependencies]
 serde_json = "1"

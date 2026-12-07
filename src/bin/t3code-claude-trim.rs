@@ -19,7 +19,7 @@
 //! - `--disallowedTools` arguments the caller already passes;
 //! - `--trim-deny <groups or patterns>` and $T3TRIM_DENY, comma-separated.
 //!   These are consumed here and also passed on as `--disallowedTools`, so the
-//!   tools themselves are removed too. Groups: see filter::GROUPS.
+//!   tools themselves are removed too. Groups: see t3::GROUPS.
 //!
 //! Other options (consumed, never passed to claude):
 //! - `--trim-off` or T3TRIM_DISABLE=1: pass everything through unchanged
@@ -31,17 +31,16 @@
 //! - T3TRIM_TARGET: the real Claude Code binary (default: ~/.local/bin/claude[.exe])
 //! - T3TRIM_LOG: append what each session's rewrite removed to this file
 
-mod filter;
-
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::thread;
 
-use filter::Policy;
+use t3code_trim::filter::{self, Policy};
+use t3code_trim::{sys, t3};
 
 /// `initialize` is the first message; stop looking after a few lines.
 const SCAN_LINES: usize = 8;
@@ -81,8 +80,7 @@ fn main() {
 
     let target = env::var_os("T3TRIM_TARGET").map_or_else(default_target, PathBuf::from);
 
-    #[cfg(windows)]
-    kill_children_with_me();
+    sys::kill_children_with_me();
 
     let mut child = match Command::new(&target)
         .args(&args)
@@ -124,17 +122,17 @@ fn parse_args() -> Options {
         help: false,
     };
     if let Some(v) = env::var_os("T3TRIM_DENY") {
-        add_deny(&mut opts.trim_deny, &v.to_string_lossy());
+        t3::expand_deny(&v.to_string_lossy(), &mut opts.trim_deny);
     }
     let mut it = env::args_os().skip(1);
     while let Some(arg) = it.next() {
         let s = arg.to_string_lossy();
         if s == "--trim-deny" {
             if let Some(v) = it.next() {
-                add_deny(&mut opts.trim_deny, &v.to_string_lossy());
+                t3::expand_deny(&v.to_string_lossy(), &mut opts.trim_deny);
             }
         } else if let Some(v) = s.strip_prefix("--trim-deny=") {
-            add_deny(&mut opts.trim_deny, v);
+            t3::expand_deny(v, &mut opts.trim_deny);
         } else if s == "--trim-preview" {
             opts.preview = it.next().map(PathBuf::from);
         } else if let Some(v) = s.strip_prefix("--trim-preview=") {
@@ -149,28 +147,6 @@ fn parse_args() -> Options {
     }
     opts.trim_deny = filter::dedup(std::mem::take(&mut opts.trim_deny));
     opts
-}
-
-/// Group names expand to their patterns; a bare snake_case name means a T3
-/// tool; anything else is a deny pattern as written.
-fn add_deny(out: &mut Vec<String>, list: &str) {
-    for item in list
-        .split([',', ' '])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if let Some(patterns) = filter::group(item) {
-            out.extend(patterns.iter().map(|p| p.to_string()));
-        } else if item
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'*')
-            && item.contains('_')
-        {
-            out.push(format!("mcp__t3-code__{item}"));
-        } else {
-            out.push(item.to_string());
-        }
-    }
 }
 
 /// Values of `--disallowedTools` / `--disallowed-tools` already in the arguments.
@@ -203,10 +179,6 @@ fn split_list(v: &str) -> Vec<String> {
         .collect()
 }
 
-fn home() -> Option<PathBuf> {
-    env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
-}
-
 /// Where Claude Code's native installer puts it.
 fn default_target() -> PathBuf {
     let exe = if cfg!(windows) {
@@ -214,7 +186,7 @@ fn default_target() -> PathBuf {
     } else {
         "claude"
     };
-    home().map_or_else(
+    sys::home().map_or_else(
         || PathBuf::from(exe),
         |h| h.join(".local").join("bin").join(exe),
     )
@@ -236,15 +208,13 @@ T3TRIM_DISABLE=1
 Groups:",
         env!("CARGO_PKG_VERSION")
     );
-    for (name, patterns) in filter::GROUPS {
-        println!("  {name:<16} {}", patterns.join(" "));
-    }
+    t3::print_groups();
 }
 
 fn settings_patterns() -> Vec<String> {
     let config_dir = env::var_os("CLAUDE_CONFIG_DIR")
         .map(PathBuf::from)
-        .or_else(|| home().map(|h| h.join(".claude")));
+        .or_else(|| sys::home().map(|h| h.join(".claude")));
     let mut files = Vec::new();
     if let Some(dir) = config_dir {
         files.push(dir.join("settings.json"));
@@ -356,61 +326,14 @@ fn rewrite_initialize(policy: &Policy, line: &[u8]) -> Option<Vec<u8>> {
     if dropped.is_empty() {
         return Some(line.to_vec());
     }
-    log(append.len(), trimmed.len(), &dropped);
+    let log = env::var_os("T3TRIM_LOG").map(PathBuf::from);
+    sys::log_removed(
+        log.as_deref(),
+        "appendSystemPrompt",
+        append.len(),
+        trimmed.len(),
+        &dropped,
+    );
     request["appendSystemPrompt"] = serde_json::Value::String(trimmed);
-    let mut bytes = serde_json::to_vec(&msg).ok()?;
-    if line.ends_with(b"\r\n") {
-        bytes.extend_from_slice(b"\r\n");
-    } else if line.ends_with(b"\n") {
-        bytes.push(b'\n');
-    }
-    Some(bytes)
-}
-
-fn log(before: usize, after: usize, dropped: &[String]) {
-    let Some(path) = env::var_os("T3TRIM_LOG") else {
-        return;
-    };
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let _ = writeln!(
-            file,
-            "{secs} appendSystemPrompt {before} -> {after} bytes, removed {}:",
-            dropped.len()
-        );
-        for d in dropped {
-            let _ = writeln!(file, "  - {d}");
-        }
-    }
-}
-
-/// Puts this process in a job that kills everything in it when the last handle
-/// closes, so claude.exe and its children never outlive the wrapper if T3
-/// terminates it. Nested jobs work on Windows 8 and later.
-#[cfg(windows)]
-fn kill_children_with_me() {
-    use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return;
-        }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            &info as *const _ as *const _,
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        );
-        // The handle is intentionally leaked: it closes when this process exits.
-        AssignProcessToJobObject(job, GetCurrentProcess());
-    }
+    sys::json_line(&msg, line)
 }

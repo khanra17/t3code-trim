@@ -86,8 +86,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3code-claude-trim"
-version = "0.2.0"
+name = "t3code-trim"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "windows-sys",

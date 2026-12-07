@@ -1,0 +1,143 @@
+//! T3 Code runs agy with a private GEMINI_HOME (`--gemini-dir <profile>`). These
+//! helpers find T3's managed agy and prepare that profile for a custom agent.
+
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use t3code_trim::sys;
+
+use crate::{acp, mcp, read_json};
+
+pub fn flag_value(args: &[OsString], flag: &str) -> Option<OsString> {
+    let prefix = format!("{flag}=");
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let s = a.to_string_lossy();
+        if s == flag {
+            return it.next().cloned();
+        }
+        if let Some(v) = s.strip_prefix(&prefix) {
+            return Some(v.into());
+        }
+    }
+    None
+}
+
+/// Links `<profile>/config/agents` to ~/.gemini/config/agents. T3 links only
+/// skills into its profile, and agy silently runs the stock agent when `--agent`
+/// names an agent it can't find.
+pub fn link_agents(gemini_dir: &Path) {
+    let link = gemini_dir.join("config").join("agents");
+    if fs::symlink_metadata(&link).is_ok() {
+        return;
+    }
+    let Some(source) = sys::home().map(|h| h.join(".gemini").join("config").join("agents")) else {
+        return;
+    };
+    if !source.is_dir() || fs::create_dir_all(gemini_dir.join("config")).is_err() {
+        return;
+    }
+    // A junction needs no privileges; mklink wants backslashes and quoted paths.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let win = |p: &Path| p.to_string_lossy().replace('/', "\\");
+        let _ = Command::new("cmd")
+            .raw_arg(format!(
+                "/D /C mklink /J \"{}\" \"{}\"",
+                win(&link),
+                win(&source)
+            ))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(unix)]
+    let _ = std::os::unix::fs::symlink(&source, &link);
+}
+
+/// Writes `<profile>/config/mcp_config.json`: your ~/.gemini/config/mcp_config.json
+/// plus T3's server, started through this executable (see `mcp::bridge`). It holds
+/// no secrets: the bridge reads the thread's endpoint and token from the
+/// environment T3 gives agy. T3 stops refreshing a profile file once it changes,
+/// so this runs at every launch.
+pub fn write_mcp_config(gemini_dir: &Path) -> bool {
+    let Ok(me) = env::current_exe() else {
+        return false;
+    };
+    let source = sys::home().map(|h| h.join(".gemini").join("config").join("mcp_config.json"));
+    let mut config = source
+        .and_then(|p| read_json(&p))
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !config.get("mcpServers").is_some_and(Value::is_object) {
+        config["mcpServers"] = serde_json::json!({});
+    }
+    config["mcpServers"][acp::T3_SERVER] = serde_json::json!({
+        "command": me.to_string_lossy(),
+        "args": [mcp::FLAG, mcp::BRIDGE_FLAG],
+        "eager": true
+    });
+    let dir = gemini_dir.join("config");
+    let path = dir.join("mcp_config.json");
+    let Ok(text) = serde_json::to_string_pretty(&config) else {
+        return false;
+    };
+    if fs::read_to_string(&path).is_ok_and(|current| current == text) {
+        return true;
+    }
+    let tmp = dir.join(format!("mcp_config.json.agytrim-{}", std::process::id()));
+    fs::create_dir_all(&dir).is_ok()
+        && fs::write(&tmp, &text).is_ok()
+        && fs::rename(&tmp, &path).is_ok()
+}
+
+/// T3 Code's managed runtime: `<T3CODE_HOME>/tools/antigravity-acp/<platform>/active.json`
+/// names the release directory, whose `.install-complete.json` names the executable.
+pub fn t3_managed_agy() -> Option<PathBuf> {
+    let t3 = env::var_os("T3CODE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| sys::home().map(|h| h.join(".t3")))?;
+    let os = match env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other,
+    };
+    let arch = match env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let base = t3
+        .join("tools")
+        .join("antigravity-acp")
+        .join(format!("{os}-{arch}"));
+    let release = read_json(&base.join("active.json"))?
+        .get("releaseId")?
+        .as_str()?
+        .to_string();
+    let dir = base.join("versions").join(release);
+    let name = read_json(&dir.join(".install-complete.json"))?
+        .pointer("/executable/name")?
+        .as_str()?
+        .to_string();
+    Some(dir.join(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flag_values_in_both_forms() {
+        let args: Vec<OsString> = ["acp", "--gemini-dir", "/p", "--app-data-dir=x"]
+            .map(OsString::from)
+            .to_vec();
+        assert_eq!(flag_value(&args, "--gemini-dir"), Some("/p".into()));
+        assert_eq!(flag_value(&args, "--app-data-dir"), Some("x".into()));
+        assert_eq!(flag_value(&args, "--agent"), None);
+    }
+}
