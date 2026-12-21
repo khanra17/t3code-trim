@@ -86,7 +86,7 @@ Every T3 tool is in one group, by the feature it's used for.
 | `threads` | `t3_thread_*`, `create_threads`, `t3_queue`, `t3_submit_output`, `t3_pending_request`, `t3_attachment_*` | Starting, reading, steering and organizing threads, their files, and the questions waiting in them |
 | `projects` | `t3_project_*` | T3's project list |
 | `worktrees` | `t3_worktree_*` | Threads' git worktrees |
-| `workflows` | `t3_workflow`, `t3_workflow_stop` | Scripts that run many threads |
+| `workflows` | `t3_workflow`, `t3_workflow_stop` | Workflows that T3 runs on its server |
 | `pull-requests` | `*pull_request*`, `ci_logs`, `ci_rerun` | Pull requests and their checks |
 | `issues` | `*issue*` | Issues |
 | `preview` | `preview_*`, `t3_preview_*` | T3's shared browser |
