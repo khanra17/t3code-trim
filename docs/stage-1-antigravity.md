@@ -29,6 +29,7 @@ tools:
     - run_command
     - manage_task
     - search_web
+    - generate_image
     - invoke_subagent
     - manage_subagents
     - send_message
@@ -119,6 +120,7 @@ The built-in agent on the desktop has 21 tools: the 9 kept, the 3 MCP tools and 
 | --- | --- | --- |
 | `read_file`, `edit_file`, `write_file`, `run_command` | 1,853 | Core file and shell work. |
 | `search_web` | 83 | Research. |
+| `generate_image` | 166 | Makes images. The built-in agent leaves this to its `image-generator` subagent, which custom agents can't use. |
 | `manage_task` | 199 | Manages background commands. Added even when not listed. |
 | `invoke_subagent`, `manage_subagents`, `send_message` | 648 | Subagents: the agent can run copies of itself and message them. `invoke_subagent` also keeps the `subagents` section. |
 
@@ -150,7 +152,6 @@ Losing `update_steps` and `update_focus` means the desktop shows no checklist or
 
 | Tool | Why |
 | --- | --- |
-| `generate_image` | A custom agent may list it (about 166 tokens), and it does most of the built-in `image-generator` subagent's job. Image generation isn't used. |
 | The built-in browser tools | Not offered to custom agents. The `playwriter` skill covers browsing. |
 
 Tool names from older versions are dropped silently: `list_dir`, `find_by_name`, `grep_search` and `read_url_content` no longer exist in 1.5.25, and `view_file`, `write_to_file` and `replace_file_content` are now `read_file`, `write_file` and `edit_file`.
@@ -230,4 +231,4 @@ So nobody tries these again:
 
 1. Capture the built-in agent and `antigravity` as in [Inspecting](inspecting.md), and `diff` them.
 2. Compare the tools, sections and lists with this page. For each new tool, decide, add it to `tools:` if it's wanted, and record it here under Kept or Removed.
-3. Check that the `antigravity` capture is a `custom_agent` request with the 9 tools above. If it's an `agent` request, the agent didn't load and Antigravity fell back to the built-in one.
+3. Check that the `antigravity` capture is a `custom_agent` request with the 10 tools above. If it's an `agent` request, the agent didn't load and Antigravity fell back to the built-in one.

@@ -156,10 +156,11 @@ pub const PROXIES: &[&str] = &["tool_search", "tool_call"];
 const ACP_DIRECT: &[&str] = &["orchestrator_capabilities", "delegate_task", "task_status"];
 
 /// Tool groups accepted by `--trim-deny` and `--trim-keep`, as patterns. Each
-/// group is a feature that is turned off as a whole. `environment` includes the
-/// MCP server tools because T3 ships them in its environment toolkit, and
-/// `attachments` includes `t3_thread_send_attachments` for the same reason.
-/// `workflows` is also part of `threads`.
+/// group is a feature that is turned off as a whole, with everything that is only
+/// useful together with it. Some smaller groups are therefore part of a larger
+/// one: `ci` (a pull request's checks) of `pull-requests`; `workflows`,
+/// `attachments` (files for a thread) and `pending` (questions waiting in a
+/// thread) of `threads`; `mcp-servers` of `environment`.
 pub const GROUPS: &[(&str, &[&str])] = &[
     (
         "orchestration",
@@ -177,6 +178,8 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "mcp__t3-code__t3_queue",
             "mcp__t3-code__t3_submit_output",
             "mcp__t3-code__t3_workflow*",
+            "mcp__t3-code__t3_attachment_*",
+            "mcp__t3-code__t3_pending_request",
         ],
     ),
     ("workflows", &["mcp__t3-code__t3_workflow*"]),
@@ -189,11 +192,15 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "mcp__t3-code__t3_mcp_server*",
         ],
     ),
+    ("mcp-servers", &["mcp__t3-code__t3_mcp_server*"]),
     ("worktrees", &["mcp__t3-code__t3_worktree_*"]),
     ("devices", &["mcp__t3-code__device_*"]),
     ("schedule", &["mcp__t3-code__*schedule*"]),
     ("secrets", &["mcp__t3-code__request_secret"]),
-    ("pull-requests", &["mcp__t3-code__*pull_request*"]),
+    (
+        "pull-requests",
+        &["mcp__t3-code__*pull_request*", "mcp__t3-code__ci_*"],
+    ),
     ("issues", &["mcp__t3-code__*issue*"]),
     ("ci", &["mcp__t3-code__ci_*"]),
     (
@@ -376,7 +383,48 @@ mod tests {
         assert!(covers("threads", "t3_thread_force_stop"));
         assert!(covers("widgets", "t3_widget_set"));
         assert!(covers("feedback", "t3_feedback"));
+        assert!(covers("mcp-servers", "t3_mcp_servers_read"));
+        assert!(!covers("mcp-servers", "t3_environment_read"));
         assert!(!covers("attachments", "t3_thread_send"));
+    }
+
+    /// Denying a feature takes along what is only useful with it.
+    #[test]
+    fn smaller_groups_are_part_of_their_feature() {
+        for (feature, part) in [
+            ("pull-requests", "ci"),
+            ("threads", "workflows"),
+            ("threads", "attachments"),
+            ("threads", "pending"),
+            ("environment", "mcp-servers"),
+        ] {
+            for tool in TOOLS.iter().filter(|t| covers(part, t)) {
+                assert!(covers(feature, tool), "{tool} is in {part}, not {feature}");
+            }
+        }
+    }
+
+    /// A whole group can go except a few of its tools, without naming the rest.
+    #[test]
+    fn a_group_can_go_except_a_few_tools() {
+        let t = trim("pull-requests,threads", "ci_logs,t3_thread_read");
+        for (tool, denied) in [
+            ("ci_logs", false),
+            ("t3_thread_read", false),
+            ("ci_rerun", true),
+            ("pull_request_merge", true),
+            ("t3_thread_send", true),
+            ("t3_pending_request", true),
+            ("html_render", false),
+        ] {
+            let full = format!("{PREFIX}{tool}");
+            assert_eq!(t.is_denied(&full), denied, "{tool}");
+            assert_eq!(
+                t.disallowed().iter().any(|r| glob(r, &full)),
+                denied,
+                "{tool}"
+            );
+        }
     }
 
     #[test]

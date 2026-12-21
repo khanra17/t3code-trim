@@ -85,29 +85,30 @@ Both wrappers also take `--trim-preview <file>`, which prints a saved block of T
 | Group | Removes |
 | --- | --- |
 | `orchestration` | `delegate_task`, `task_*`, `orchestrator_capabilities` |
-| `threads` | `t3_thread_*`, `create_threads`, `t3_queue`, `t3_submit_output`, `t3_workflow*` |
-| `workflows` | `t3_workflow*` only |
-| `projects` | `t3_project_*` |
-| `theme` | `t3_theme_*` |
-| `environment` | `t3_environment_*`, `t3_mcp_server_update`, `t3_mcp_servers_read` |
-| `worktrees` | `t3_worktree_*` |
-| `devices` | `device_*` |
-| `schedule` | scheduled task tools |
-| `secrets` | `request_secret` |
-| `pull-requests` | pull request tools |
-| `issues` | issue tools |
-| `ci` | `ci_logs`, `ci_rerun` |
+| `threads` | `t3_thread_*`, `create_threads`, `t3_queue`, `t3_submit_output`, and the groups `workflows`, `attachments` and `pending` |
+| `workflows` | `t3_workflow*` |
 | `attachments` | `t3_attachment_*`, `t3_thread_send_attachments` |
 | `pending` | `t3_pending_request` |
+| `projects` | `t3_project_*` |
+| `worktrees` | `t3_worktree_*` |
+| `pull-requests` | pull request tools, and the group `ci` |
+| `ci` | `ci_logs`, `ci_rerun` |
+| `issues` | issue tools |
+| `environment` | `t3_environment_*`, and the group `mcp-servers` |
+| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` |
+| `devices` | `device_*` |
 | `preview` | `preview_*`, `t3_preview_*` |
 | `html` | `html_preview`, `html_render` |
-| `background-wait` | `t3_background_wait` |
 | `send-to-user` | `send_to_user` |
-| `feedback` | `t3_feedback` |
+| `background-wait` | `t3_background_wait` |
+| `schedule` | scheduled task tools |
+| `secrets` | `request_secret` |
+| `theme` | `t3_theme_*` |
 | `widgets` | `t3_widget_*` |
+| `feedback` | `t3_feedback` |
 | `t3` | every T3 tool |
 
-[Stage 2](docs/stage-2-t3-code.md#whats-kept) lists every tool in each group. A tool belongs to the group of the feature it serves: the MCP server tools are in `environment` and `t3_thread_send_attachments` is in `attachments`, because T3 ships them in those toolkits.
+[Stage 2](docs/stage-2-t3-code.md#whats-kept) lists every tool in each group. A group takes along what is only useful with it, so `pull-requests` includes the checks in `ci`. To remove a group except a few of its tools, deny the group and keep those: `--trim-deny pull-requests --trim-keep ci_logs`.
 
 Both lists also take single T3 tool names, such as `link_issue`, and patterns, such as `mcp__t3-code__*issue*`. `--trim-help` shows the patterns behind each group.
 

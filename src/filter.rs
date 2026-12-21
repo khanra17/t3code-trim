@@ -748,6 +748,39 @@ mod tests {
         Policy::new(settings.map(String::from).to_vec()).with_trim(trim)
     }
 
+    /// Everything off except four small groups, with threads and projects gone.
+    #[test]
+    fn keep_groups_on_real_text() {
+        let mut trim = Trim::default();
+        trim.deny("t3");
+        trim.keep("orchestration,background-wait,html,send-to-user");
+        let (out, _) = filter(&Policy::new(Vec::new()).with_trim(trim), T3_OPTIONAL);
+        assert_lacks(
+            &out,
+            &[
+                "t3_thread_",
+                "create_threads",
+                "mention a thread by its",
+                "preview_",
+                "device_",
+                "request_secret",
+                "t3_environment_",
+            ],
+        );
+        assert_has(
+            &out,
+            &[
+                "`delegate_task`",
+                "`task_cancel`",
+                "As a subagent or child, do the work yourself.",
+                "`html_render`",
+                "`t3_background_wait`",
+                "### Text the user must read mid-turn",
+                "`send_to_user`",
+            ],
+        );
+    }
+
     #[test]
     fn keep_list_on_real_text() {
         let (out, _) = filter(&keep_policy(), T3_OPTIONAL);

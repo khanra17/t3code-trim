@@ -44,43 +44,43 @@ Captured with the prompt `Reply with just the word: ok`, with T3 Code 0.1.14 and
 Everything from T3 is denied except a keep list. For Claude Code:
 
 ```
---trim-deny t3 --trim-keep delegate_task,orchestrator_capabilities,task_status,task_cancel,t3_thread_launch,t3_thread_list,t3_thread_read,t3_thread_send,t3_thread_wait,t3_thread_update,t3_thread_group,t3_thread_organize,t3_thread_interrupt,t3_project_create,t3_project_list,t3_project_update,t3_project_delete,t3_background_wait,html_preview,html_render
+--trim-deny t3 --trim-keep orchestration,background-wait,html,send-to-user
 ```
 
-For Antigravity: `"deny": "t3"`, `"keep": "orchestration,t3_thread_read,t3_thread_send"`.
+For Antigravity: `"deny": "t3"`, `"keep": "orchestration,html,send-to-user"`.
 
-The Claude list is what orchestrating a large set of threads actually used, taken from the session logs: starting threads and delegates, following and steering them, grouping and archiving them, and a chart at the end. Antigravity only delegates, reads threads and answers them. Of T3's 103 tools, Claude Code keeps 20 and Antigravity 6.
+Of T3's 103 tools, Claude Code keeps 8 and Antigravity 7: handing subtasks to other models, showing charts and pages in the thread, and showing a full message mid-turn. Claude Code also keeps the wait for background commands, which T3 explains to it but not to Antigravity.
 
 | Group | Tools | Claude Code | Antigravity |
 | --- | --- | --- | --- |
 | `orchestration` | `delegate_task`, `orchestrator_capabilities`, `task_cancel`, `task_status` | Kept | Kept |
-| `threads` | `t3_thread_read`, `t3_thread_send` | Kept | Kept |
-| | `t3_thread_group`, `t3_thread_interrupt`, `t3_thread_launch`, `t3_thread_list`, `t3_thread_organize`, `t3_thread_update`, `t3_thread_wait` | Kept | Denied |
-| | `create_threads`, `t3_queue`, `t3_submit_output`, `t3_thread_configure`, `t3_thread_force_stop`, `t3_thread_handoff`, `t3_thread_import`, `t3_thread_search`, `t3_thread_send_attachments`, `t3_thread_transfer` | Denied | Denied |
-| `workflows`, also in `threads` | `t3_workflow`, `t3_workflow_stop` | Denied | Denied |
-| `projects` | `t3_project_create`, `t3_project_delete`, `t3_project_list`, `t3_project_update` | Kept | Denied |
-| | `t3_project_clone`, `t3_project_read` | Denied | Denied |
+| `html` | `html_preview`, `html_render` | Kept | Kept |
+| `send-to-user` | `send_to_user` | Kept | Kept |
 | `background-wait` | `t3_background_wait` | Kept | Denied |
-| `html` | `html_preview`, `html_render` | Kept | Denied |
-| `preview` | `preview_act`, `preview_dialog`, `preview_evaluate`, `preview_navigate`, `preview_open`, `preview_recording_start`, `preview_recording_stop`, `preview_resize`, `preview_set_appearance`, `preview_snapshot`, `preview_status`, `preview_wait_for`, `t3_preview_close`, `t3_preview_list` | Denied | Denied |
-| `send-to-user` | `send_to_user` | Denied | Denied |
-| `theme` | `t3_theme_read`, `t3_theme_set` | Denied | Denied |
-| `environment` | `t3_environment_link`, `t3_environment_links`, `t3_environment_preferences_update`, `t3_environment_read`, `t3_environment_unlink`, `t3_mcp_server_update`, `t3_mcp_servers_read` | Denied | Denied |
-| `worktrees` | `t3_worktree_handoff`, `t3_worktree_list`, `t3_worktree_status` | Denied | Denied |
-| `devices` | `device_close`, `device_list`, `device_open`, `device_screenshot` | Denied | Denied |
-| `schedule` | `delete_scheduled_task`, `list_scheduled_tasks`, `run_scheduled_task_now`, `schedule_task` | Denied | Denied |
-| `secrets` | `request_secret` | Denied | Denied |
-| `pull-requests` | `link_pull_request`, `link_pull_requests`, `list_thread_pull_requests`, `pull_request_create`, `pull_request_list`, `pull_request_merge`, `pull_request_read`, `pull_request_respond`, `pull_request_review`, `pull_request_update`, `read_pull_request_guide`, `unlink_pull_request`, `unlink_pull_requests`, `unwatch_pull_request`, `watch_pull_request`, `write_pull_request_guides` | Denied | Denied |
-| `issues` | `comment_on_issue`, `create_issue`, `link_issue`, `list_issues`, `list_thread_issues`, `read_issue`, `set_issue_state`, `unlink_issue` | Denied | Denied |
-| `ci` | `ci_logs`, `ci_rerun` | Denied | Denied |
+| `threads` | `create_threads`, `t3_queue`, `t3_submit_output`, `t3_thread_configure`, `t3_thread_force_stop`, `t3_thread_group`, `t3_thread_handoff`, `t3_thread_import`, `t3_thread_interrupt`, `t3_thread_launch`, `t3_thread_list`, `t3_thread_organize`, `t3_thread_read`, `t3_thread_search`, `t3_thread_send`, `t3_thread_transfer`, `t3_thread_update`, `t3_thread_wait`, and the next three groups | Denied | Denied |
+| `workflows` | `t3_workflow`, `t3_workflow_stop` | Denied | Denied |
 | `attachments` | `t3_attachment_discard`, `t3_attachment_prepare_upload`, `t3_thread_send_attachments` | Denied | Denied |
 | `pending` | `t3_pending_request` | Denied | Denied |
-| `feedback` | `t3_feedback` | Denied | Denied |
+| `projects` | `t3_project_clone`, `t3_project_create`, `t3_project_delete`, `t3_project_list`, `t3_project_read`, `t3_project_update` | Denied | Denied |
+| `worktrees` | `t3_worktree_handoff`, `t3_worktree_list`, `t3_worktree_status` | Denied | Denied |
+| `pull-requests` | `link_pull_request`, `link_pull_requests`, `list_thread_pull_requests`, `pull_request_create`, `pull_request_list`, `pull_request_merge`, `pull_request_read`, `pull_request_respond`, `pull_request_review`, `pull_request_update`, `read_pull_request_guide`, `unlink_pull_request`, `unlink_pull_requests`, `unwatch_pull_request`, `watch_pull_request`, `write_pull_request_guides`, and `ci` | Denied | Denied |
+| `ci` | `ci_logs`, `ci_rerun` | Denied | Denied |
+| `issues` | `comment_on_issue`, `create_issue`, `link_issue`, `list_issues`, `list_thread_issues`, `read_issue`, `set_issue_state`, `unlink_issue` | Denied | Denied |
+| `environment` | `t3_environment_link`, `t3_environment_links`, `t3_environment_preferences_update`, `t3_environment_read`, `t3_environment_unlink`, and `mcp-servers` | Denied | Denied |
+| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` | Denied | Denied |
+| `devices` | `device_close`, `device_list`, `device_open`, `device_screenshot` | Denied | Denied |
+| `preview` | `preview_act`, `preview_dialog`, `preview_evaluate`, `preview_navigate`, `preview_open`, `preview_recording_start`, `preview_recording_stop`, `preview_resize`, `preview_set_appearance`, `preview_snapshot`, `preview_status`, `preview_wait_for`, `t3_preview_close`, `t3_preview_list` | Denied | Denied |
+| `schedule` | `delete_scheduled_task`, `list_scheduled_tasks`, `run_scheduled_task_now`, `schedule_task` | Denied | Denied |
+| `secrets` | `request_secret` | Denied | Denied |
+| `theme` | `t3_theme_read`, `t3_theme_set` | Denied | Denied |
 | `widgets` | `t3_widget_delete`, `t3_widget_list`, `t3_widget_set` | Denied | Denied |
+| `feedback` | `t3_feedback` | Denied | Denied |
 
-**The browser.** `preview_*` isn't needed to work on a web app. In the threads this list is based on, agents started the app from the terminal, checked it with HTTP requests and the project's own browser tests, and took screenshots with Playwright scripts. None used T3's browser. It's for a page you and the agent look at together. To get it back, add `preview` to the keep list.
+**The browser.** `preview_*` isn't needed to work on a web app. In a benchmark of 14 threads, agents started the app from the terminal, checked it with HTTP requests and the project's own browser tests, and took screenshots with Playwright scripts. None used T3's browser. It's for a page you and the agent look at together. To get it back, add `preview` to the keep list.
 
-`t3_thread_send_attachments` is in both `threads` and `attachments`. The group `t3` removes every T3 tool.
+**Android emulators.** `device_*` doesn't suit emulators that run in parallel (read from T3 0.1.18 and its `expo-device-hub` 0.26.1, not tried). `device_open` starts an AVD without `-read-only`, and if that AVD already runs, it attaches to the running one instead of starting another. It needs `ffmpeg` with libx264 on `PATH`, and `device_list` also lists phones connected through adb. Starting the emulator from the terminal with `-read-only` avoids all of that.
+
+The group `t3` removes every T3 tool.
 
 A tool T3 adds in an update stays off for Antigravity, where the wrapper filters the list itself. In Claude Code it can show up until it's in the catalog in `src/t3.rs`, because Claude Code's deny list can't make exceptions, so the wrapper has to name what goes. After an update, run `node tools/t3-source.mjs tools`, which lists the tools the catalog is missing. The test `every_t3_tool_is_in_a_group` catches tools in the catalog without a group.
 
@@ -92,7 +92,7 @@ These are the topics in T3's instructions and what the lists above leave, from t
 
 ### Claude Code: `appendSystemPrompt`
 
-7,548 bytes become 3,892. With devices, widgets, feedback and a multi-folder project, 10,147 become 4,205.
+7,548 bytes become 3,207.
 
 | Part | Topic | Status |
 | --- | --- | --- |
@@ -102,7 +102,7 @@ These are the topics in T3's instructions and what the lists above leave, from t
 | Feedback | Send `t3_feedback` | Removed: `feedback` |
 | `## T3 Code orchestration` | Native subagents or `delegate_task`; call `orchestrator_capabilities` first; reviews; follow a delegate's `next`; as a subagent, do the work yourself | Kept |
 | | Workflows only when asked, and `Workflow` and `ScheduleWakeup` as examples in two rules | Removed: denied in stage 1. The rules themselves stay |
-| | New threads only when asked, and how to choose their worktree; read a thread before answering about it; link threads by their `link` | Kept, without `create_threads` |
+| | New threads only when asked, and how to choose their worktree; continue a reviewer's thread; read a thread before answering about it; link threads by their `link` | Removed: `threads` |
 | | Other machines and linked environments | Removed: `environment` |
 | | Ask for logins, tokens and passwords with `request_secret` | Removed: `secrets` |
 | | Change MCP servers with `t3_mcp_server_update` | Removed: `environment` |
@@ -112,22 +112,23 @@ These are the topics in T3's instructions and what the lists above leave, from t
 | `### Visuals and preview` | Show charts and visuals with `html_*` | Kept |
 | | When to use `preview_*` | Removed: `preview` |
 | `### Background work you wait on` | `t3_background_wait` | Kept |
-| `### Text the user must read mid-turn` | `send_to_user` | Removed: `send-to-user` |
+| `### Text the user must read mid-turn` | `send_to_user` | Kept |
 | `## T3 Code browser`, with T3's browser on | Use `preview_*`, not other browser tools; also sent to every subagent | Removed: `preview` |
 | `## T3 Code devices`, with devices on | Simulators and emulators through `device_*`; also sent to every subagent | Removed: `devices` |
 
 ### Antigravity: `<t3_code_instructions>` and the system prompt append
 
-6,601 bytes become 2,538, and the 1,208 of the system prompt append become none.
+6,601 bytes become 2,650, and the 1,208 of the system prompt append become none.
 
 | Part | Topic | Status |
 | --- | --- | --- |
 | `## T3 Code interaction mode` | Make reasonable assumptions; ask only when a decision matters | Kept |
 | `## T3 Code browser` | `preview_*` is the browser shared with the user | Removed: `preview` |
-| `## T3 Code orchestration` | `delegate_task`, `orchestrator_capabilities`, reviews, following a delegate; reading and linking threads | Kept |
+| `## T3 Code orchestration` | `delegate_task`, `orchestrator_capabilities`, reviews, following a delegate | Kept |
 | | Use your native subagent tool for your own provider | Removed: it names Claude Code's and Codex's tools, which Antigravity doesn't have |
-| | New threads, archiving, other machines, secrets, MCP servers, the sidebar | Removed: their tools are denied |
-| `### Visuals and preview` | `html_*` and `preview_*` | Removed: `html`, `preview` |
+| | New threads, reading, linking and archiving threads, other machines, secrets, MCP servers, the sidebar | Removed: their tools are denied |
+| `### Visuals and preview` | Show charts and visuals with `html_*` | Kept |
+| | When to use `preview_*` | Removed: `preview` |
 | Deferred T3 tools | Reach the other T3 tools with `tool_search` and `tool_call` | Kept, without the denied examples |
 | ACP fallback | Call T3's tools from a terminal when they're missing | Removed: it would go around the deny list |
 | `<runtime_info>`, after your message | You run in T3 Code, on which model; files can be embedded | Kept |
@@ -160,7 +161,7 @@ with `t3code-agy-trim.json` next to it:
 {
   "agent": "antigravity",
   "deny": "t3",
-  "keep": "orchestration,t3_thread_read,t3_thread_send"
+  "keep": "orchestration,html,send-to-user"
 }
 ```
 
@@ -173,7 +174,7 @@ With this config the wrapper:
 3. filters `<t3_code_instructions>` and removes `<pull_request_linking>`, as in [Instructions](#instructions);
 4. filters the MCP server so denied tools are neither listed, found by `tool_search` nor callable through `tool_call`. A call to a denied tool gets the error "The T3 tool `<name>` is turned off here." That tool result is the only text the wrapper writes.
 
-Checked with `agy` 1.6.1 and the current lists, started the way T3 starts it: the agent's 9 tools plus `call_mcp_tool`, `list_resources` and `read_resource`; from T3, `delegate_task`, `orchestrator_capabilities`, `task_status`, `tool_search` and `tool_call` under `Lazy:`, and no T3 text in the system prompt.
+Checked with `agy` 1.6.1 and the current lists, started the way T3 starts it: the agent's 10 tools plus `call_mcp_tool`, `list_resources` and `read_resource`; from T3, `delegate_task`, `orchestrator_capabilities`, `task_status`, `tool_search` and `tool_call` under `Lazy:`, and no T3 text in the system prompt.
 
 ### Things to know
 

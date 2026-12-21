@@ -31,6 +31,8 @@ The parts of `settings.json` that trim:
       "EnterPlanMode",
       "ExitPlanMode",
       "AskUserQuestion",
+      "EnterWorktree",
+      "ExitWorktree",
       "SavePlugin",
       "SendToProject",
       "SendToProjectContext",
@@ -44,6 +46,7 @@ The parts of `settings.json` that trim:
     ]
   },
   "env": {
+    "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1",
     "CLAUDE_CODE_USE_POWERSHELL_TOOL": "0",
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
@@ -102,8 +105,8 @@ Every name below is copied from the captures. Sizes are estimated at 4 character
 
 | Status | Tools |
 | --- | --- |
-| Removed | `ArtifactComments`, `ArtifactData`, `CronCreate`, `CronDelete`, `CronList`, `DesignSync`, `NotebookEdit`, `PushNotification`, `RemoteTrigger` |
-| Kept | `EnterWorktree`, `ExitWorktree`, `Monitor`, `SendMessage`, `TaskStop`, `WebFetch`, `WebSearch` |
+| Removed | `ArtifactComments`, `ArtifactData`, `CronCreate`, `CronDelete`, `CronList`, `DesignSync`, `EnterWorktree`, `ExitWorktree`, `NotebookEdit`, `PushNotification`, `RemoteTrigger` |
+| Kept | `Monitor`, `SendMessage`, `TaskStop`, `WebFetch`, `WebSearch` |
 
 MCP tools, T3's among them, are deferred too and join this list when a server is connected.
 
@@ -169,6 +172,8 @@ Claude Code's deny list is a blocklist: a tool added in an update is available u
 | `ReportFindings` | Structured findings for review commands | Not used. |
 | `ListAgents` | Listing agents | Not used. |
 | `DesignSync` | Claude Design | Not used. |
+| `EnterWorktree`, `ExitWorktree` | Moving the session into its own git worktree and back | Not used. A subagent can still get its own worktree. |
+| `advisor` | Asking a second model for advice | Not used. Removed by `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`; the deny list doesn't reach it. |
 | `SavePlugin` | Saving a plugin to the claude.ai account | Plugins aren't used. |
 | `SendToProject`, `SendToProjectContext` | The `/send-to-project` command, which posts the session to a Claude Project on claude.ai | Not used. |
 | `mcp__claude-code-remote` | Reading your cloud sessions (`list_events`). A server built into Claude Code, so `deniedMcpServers` isn't needed | Cloud sessions aren't used. Its line in the deferred tools list goes too. |
@@ -189,8 +194,7 @@ Claude Code's deny list is a blocklist: a tool added in an update is available u
 | `Monitor`, `TaskStop` | Watch and stop background commands. |
 | `Skill` | Your skills. |
 | `ToolSearch` | Loads deferred tools, which include every MCP tool, T3's among them. Without it those tools are unreachable. |
-| `WebSearch`, `WebFetch` | Research. |
-| `EnterWorktree`, `ExitWorktree` | Worktree sessions, when asked for. |
+| `WebSearch`, `WebFetch` | Research. In 2.1.353 both use Haiku: a `WebSearch` call is one Haiku request with Anthropic's own search tool, and pages are fetched by the `web-fetch` subagent, which runs on Haiku. |
 
 ### Not reviewed yet
 
@@ -199,7 +203,6 @@ Present in 2.1.353 and not yet decided:
 | Item | What it's for |
 | --- | --- |
 | Subagent type `web-fetch` | Fetches pages for a session that has no `WebFetch` tool of its own. Seen only in interactive sessions. |
-| `advisor` | Lets the model ask a second model for advice. In both captures. `--disallowedTools advisor` doesn't remove it; the variable `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` does. |
 | `DeferredToolPlaceholder` | About 50 tokens, in both captures. No setting found for it. |
 | The paragraph on `/code-review ultra` in `# Session-specific guidance` | About 165 tokens. Anthropic switches it on from its servers. `Skill(code-review)` denies, `skillOverrides`, `disableRemoteControl` and `disableClaudeAiConnectors` don't remove it. |
 
