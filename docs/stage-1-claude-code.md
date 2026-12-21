@@ -199,7 +199,7 @@ Present in 2.1.353 and not yet decided:
 | Item | What it's for |
 | --- | --- |
 | Subagent type `web-fetch` | Fetches pages for a session that has no `WebFetch` tool of its own. Seen only in interactive sessions. |
-| `advisor` | Lets the model ask a second model for advice. In both captures, and `--disallowedTools advisor` doesn't remove it. |
+| `advisor` | Lets the model ask a second model for advice. In both captures. `--disallowedTools advisor` doesn't remove it; the variable `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` does. |
 | `DeferredToolPlaceholder` | About 50 tokens, in both captures. No setting found for it. |
 | The paragraph on `/code-review ultra` in `# Session-specific guidance` | About 165 tokens. Anthropic switches it on from its servers. `Skill(code-review)` denies, `skillOverrides`, `disableRemoteControl` and `disableClaudeAiConnectors` don't remove it. |
 
