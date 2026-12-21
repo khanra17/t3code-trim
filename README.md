@@ -30,8 +30,16 @@ In T3 Code, open **Settings → Providers → Claude** and set:
 - **Launch arguments**: the groups to remove, for example:
 
   ```
-  --trim-deny orchestration,threads,pull-requests,issues,ci
+  --trim-deny pull-requests,issues,ci
   ```
+
+  Or remove everything except the tools you name:
+
+  ```
+  --trim-deny t3 --trim-keep delegate_task,orchestrator_capabilities,task_status,task_cancel
+  ```
+
+T3 Code stops a provider's running threads when its settings change, so do this while none is working.
 
 ### Antigravity
 
@@ -40,9 +48,12 @@ In T3 Code, open **Settings → Providers → Claude** and set:
    ```json
    {
      "agent": "antigravity",
-     "deny": "orchestration,threads,pull-requests,issues,ci"
+     "deny": "t3",
+     "keep": "orchestration,t3_thread_read,t3_thread_send"
    }
    ```
+
+   `keep` is optional; without it, list the groups to remove in `deny`.
 
 2. In T3 Code, open **Settings → Providers → Antigravity** and set **Binary path** to that `agy.exe` (no `.exe` on Linux and macOS).
 3. Start a new thread. Existing threads keep the agent they started with.
@@ -56,6 +67,7 @@ Each option has the same name everywhere: a `--trim-` launch argument for Claude
 | Option | Claude Code | Antigravity | Variable | Effect |
 | --- | --- | --- | --- | --- |
 | deny | `--trim-deny <list>` | `"deny"` | `DENY` | Groups, T3 tool names or deny patterns to remove. |
+| keep | `--trim-keep <list>` | `"keep"` | `KEEP` | Groups, T3 tool names or patterns to keep although `deny` covers them. |
 | target | `--trim-target <path>` | `"target"` | `TARGET` | The real harness. Default: `~/.local/bin/claude`, where Claude Code's native installer puts it; for Antigravity, `agy` on `PATH`, else T3 Code's managed runtime in `~/.t3/tools/antigravity-acp`, the order T3 Code uses. |
 | log | `--trim-log <file>` | `"log"` | `LOG` | Append what each rewrite removed to a file. |
 | disable | `--trim-disable` | `"disable": true` | `DISABLE=1` | Pass everything through unchanged. Antigravity still gets `acpArgs`. |
@@ -64,7 +76,7 @@ Each option has the same name everywhere: a `--trim-` launch argument for Claude
 | t3McpInAgent | | `"t3McpInAgent"` | | With `agent`, serve T3's tools from the profile's `mcp_config.json`. Default `true`. |
 | acpArgs | | `"acpArgs"` | | Extra arguments for `agy acp`, such as `--cloud_code_endpoint` for a [capture](docs/inspecting.md#stage-2-what-t3-code-sends). |
 
-Variables are `T3CODE_CLAUDE_TRIM_<name>` and `T3CODE_AGY_TRIM_<name>`, for example `T3CODE_AGY_TRIM_DENY`. A `deny` variable adds to the list; the others are overridden by launch arguments for Claude Code and override the file for Antigravity. `T3CODE_AGY_TRIM_CONFIG` names a different options file.
+Variables are `T3CODE_CLAUDE_TRIM_<name>` and `T3CODE_AGY_TRIM_<name>`, for example `T3CODE_AGY_TRIM_DENY`. A `deny` or `keep` variable adds to the list; the others are overridden by launch arguments for Claude Code and override the file for Antigravity. `T3CODE_AGY_TRIM_CONFIG` names a different options file.
 
 Both wrappers also take `--trim-preview <file>`, which prints a saved block of T3's instructions as it would be filtered and lists what was removed, and `--trim-help`. For Antigravity, run them on `agy.exe` directly; they read the same options file.
 
@@ -74,6 +86,7 @@ Both wrappers also take `--trim-preview <file>`, which prints a saved block of T
 | --- | --- |
 | `orchestration` | `delegate_task`, `task_*`, `orchestrator_capabilities` |
 | `threads` | `t3_thread_*`, `create_threads`, `t3_queue`, `t3_submit_output`, `t3_workflow*` |
+| `workflows` | `t3_workflow*` only |
 | `projects` | `t3_project_*` |
 | `theme` | `t3_theme_*` |
 | `environment` | `t3_environment_*`, `t3_mcp_server_update`, `t3_mcp_servers_read` |
@@ -91,19 +104,22 @@ Both wrappers also take `--trim-preview <file>`, which prints a saved block of T
 | `background-wait` | `t3_background_wait` |
 | `send-to-user` | `send_to_user` |
 | `feedback` | `t3_feedback` |
+| `widgets` | `t3_widget_*` |
 | `t3` | every T3 tool |
 
-[Stage 2](docs/stage-2-t3-code.md#the-deny-list) lists every tool in each group. A tool belongs to the group of the feature it serves: the MCP server tools are in `environment` and `t3_thread_send_attachments` is in `attachments`, because T3 ships them in those toolkits.
+[Stage 2](docs/stage-2-t3-code.md#whats-kept) lists every tool in each group. A tool belongs to the group of the feature it serves: the MCP server tools are in `environment` and `t3_thread_send_attachments` is in `attachments`, because T3 ships them in those toolkits.
 
-The deny list also takes single T3 tool names, such as `link_issue`, and deny patterns, such as `mcp__t3-code__*issue*`. `--trim-help` shows the patterns behind each group.
+Both lists also take single T3 tool names, such as `link_issue`, and patterns, such as `mcp__t3-code__*issue*`. `--trim-help` shows the patterns behind each group.
+
+With `"deny": "t3"`, a tool T3 adds in an update is off for Antigravity until you add it to `keep`, because there the wrapper filters the tool list itself. For Claude Code it depends: Claude Code's own deny list does the removing and can't make exceptions, so with `--trim-keep` the wrapper passes it the known tools you don't keep, one by one where needed, and a new tool can show up until it's in `src/t3.rs`. `node tools/t3-source.mjs tools` lists the ones that are missing.
 
 ## What each wrapper changes
 
 ### Claude Code
 
-T3 sends its instructions as `appendSystemPrompt` in the first message to Claude Code. The wrapper rewrites only that field, passes `deny` on as `--disallowedTools` so the tools themselves go too, and passes everything else through unchanged.
+T3 sends its instructions as `appendSystemPrompt` in the first message to Claude Code. When its browser or devices are on, it also sends their section to every subagent, as the answer to a `SubagentStart` hook. The wrapper rewrites only those two, passes `deny` on as `--disallowedTools` so the tools themselves go too, and passes everything else through unchanged.
 
-Tools you remove in Claude Code's own settings count too: `permissions.deny`, `disableWorkflows` and `disableArtifact`. T3's instructions about them are removed even if you don't list them.
+Tools you remove in Claude Code's own settings count too: `permissions.deny`, `disableWorkflows` (or `enableWorkflows: false`) and `disableArtifact` (or `enableArtifact: false`). T3's instructions about them are removed even if you don't list them.
 
 ### Antigravity
 
@@ -111,9 +127,9 @@ T3 adds three things to an Antigravity session, and the wrapper filters each:
 
 | T3 addition | Where | What the wrapper does |
 | --- | --- | --- |
-| `<t3_code_instructions>` | Text of a `session/prompt` | Removes lines and sentences about denied tools and about Claude Code's tools, which Antigravity doesn't have. |
+| `<t3_code_instructions>` | Text of a `session/prompt` | Removes lines and sentences about denied tools and about Claude Code's tools, which Antigravity doesn't have, and T3's paragraph on calling its tools from a terminal, which would go around the deny list. |
 | `<pull_request_linking>` | `_meta.antigravity.systemPrompt.append` | Filtered the same way. Removed when nothing is left. |
-| `t3-code` MCP server | `mcpServers` in the session requests | Runs it through the wrapper, which hides denied tools from `tools/list` and `tool_search`, filters the tool descriptions like the instructions, and refuses calls to denied tools, including calls through `tool_call`. Removed when every T3 tool is denied. |
+| `t3-code` MCP server | `mcpServers` in the session requests | Runs it through the wrapper, which hides denied tools from `tools/list` and `tool_search`, filters the tool descriptions like the instructions, and refuses calls to denied tools, including calls through `tool_call`. `tool_search` and `tool_call` themselves stay as long as any tool behind them does. Removed when every T3 tool is denied. |
 
 With `agent` set, it also:
 
@@ -125,6 +141,8 @@ With `agent` set, it also:
 Both wrappers use the same filter. It only removes: every sentence that reaches the model is T3's or the harness's own, so new wording from T3, Claude Code or Antigravity comes through as written. It goes by tool names rather than exact wording, so small changes to T3's text don't break it:
 
 - A line whose topic is a removed tool is dropped. Elsewhere, a sentence that names a removed tool is dropped along with the sentences that continue it.
+- A removed tool that is only one item of a list goes without its sentence: "Don't poll it (`task_status`, `sleep`, ScheduleWakeup)" becomes "Don't poll it (`task_status`, `sleep`)". So a rule isn't lost because one of its examples is off.
+- A wildcard such as `preview_*` counts as removed when every tool it matches is.
 - A line about a T3 feature whose tools are all removed, such as threads or pull requests, is dropped.
 - Instructions that name tools you still have stay, including ones about Claude Code's own tools like `Agent`.
 - Headings and blocks left empty are removed.
@@ -137,7 +155,7 @@ If a message isn't what the wrapper expects, it passes through untouched.
 cargo build --release
 ```
 
-This builds `target/release/t3code-claude-trim` and `target/release/agy`. Shared code is in `src/`: `t3.rs` for T3's tools and groups, `filter.rs` for the instruction filter, `sys.rs` for process and file helpers. Each wrapper is in `src/bin/<wrapper>/`. `cargo test` checks the filter against T3's real instruction text in `tests/fixtures`. [`tools/inspect.mjs`](tools/inspect.mjs) captures and compares what the harnesses send.
+This builds `target/release/t3code-claude-trim` and `target/release/agy`. Shared code is in `src/`: `t3.rs` for T3's tools and groups, `filter.rs` for the instruction filter, `sys.rs` for process and file helpers. Each wrapper is in `src/bin/<wrapper>/`. `cargo test` checks the filter against T3's real instruction text in `tests/fixtures`. [`tools/inspect.mjs`](tools/inspect.mjs) captures and compares what the harnesses send, and [`tools/t3-source.mjs`](tools/t3-source.mjs) checks the tool list and test texts against the installed T3 Code. GitHub Actions tests and builds every push to `main`, so you don't need Rust on your own machine.
 
 ## License
 

@@ -2,7 +2,7 @@
 
 The goal is the same as for Claude Code: Antigravity with only the tools and prompt text this workflow uses, in the desktop app and the `agy` CLI. The rule is to remove, not rewrite. Whatever stays keeps Google's original wording.
 
-Checked with the desktop app 2.38.0 and `agy` 1.5.25 on Windows. Both read `~/.gemini/config`.
+Checked with the desktop app 2.38.0 and `agy` 1.5.25 on Windows, and again with `agy` 1.6.1 on 2026-12-21: the agent gets the same tools and sections, and there is still no setting that removes one. Both apps read `~/.gemini/config`.
 
 ## Why a custom agent
 
@@ -125,7 +125,7 @@ The built-in agent on the desktop has 21 tools: the 9 kept, the 3 MCP tools and 
 
 | Tool | ~Tokens | Why it's allowed |
 | --- | --- | --- |
-| `call_mcp_tool`, `list_resources`, `read_resource` | 255 | They come with `inheritMcp: true` while at least one MCP server is enabled. None is enabled now, so they're absent. `inheritMcp` stays on so a server you enable later works without editing the agent, and because stage 2 delivers T3's tools through `call_mcp_tool`. |
+| `call_mcp_tool`, `list_resources`, `read_resource` | 255 | They come with `inheritMcp: true` while at least one MCP server is enabled, and are absent otherwise, as in the captures above. `inheritMcp` stays on so a server you enable works without editing the agent, and because stage 2 delivers T3's tools through `call_mcp_tool`. |
 
 A custom agent gets MCP tools lazily: `<mcp_servers>` lists each server's tools under `Lazy:`, and the agent reads a tool's schema from `<appDataDir>\mcp\<server>\<tool>.json` and calls it with `call_mcp_tool`. The built-in agent gets servers passed over ACP eagerly, as declared tools named `mcp_<server>_<tool>`. The switch is agy's internal `McpToolConfig.enable_lazy_load`; no file setting reaches it.
 
@@ -215,7 +215,7 @@ So nobody tries these again:
 
 | Attempt | Result |
 | --- | --- |
-| Keys `disabledTools`, `includeSections`, `systemPromptConfig.includeSections`, `removePromptSections` in `agent.md` | Ignored without an error. |
+| Keys `disabledTools`, `disabled_tools`, `disallowedTools`, `excludeTools`, `includeSections`, `excludeSections`, `systemPromptConfig.includeSections`, `removePromptSections` in `agent.md` | Ignored without an error, in 1.6.1 too: the tools and sections named there were all still sent. (`disabledTools` works for an MCP server in `mcp_config.json`.) |
 | A `# artifacts` heading in the body | Adds a second `artifacts` section next to the stock one. |
 | `skills:`, `agents:` or `inheritCustomizations: true` in `agent.md` | Don't bring back built-in skills or subagents. |
 | `plugins.swarm.enabled: false` in `config.json` | No effect on the `swarm` tool, which is built in. |

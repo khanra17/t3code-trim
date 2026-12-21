@@ -82,3 +82,19 @@ Remove the capture setting afterwards, and delete the test threads in T3 Code.
 The wrappers also log what they remove without a proxy: `--trim-log <file>` for Claude Code and `"log": "<file>"` for Antigravity. `--trim-preview <file>` shows how a saved block of T3's instructions would be filtered.
 
 Both capture settings were checked by running the wrappers by hand the way T3 Code starts them, not yet from T3 Code itself.
+
+## After a T3 Code update
+
+[`tools/t3-source.mjs`](../tools/t3-source.mjs) reads the installed app's own code. It changes nothing in T3 and needs no capture.
+
+| Command | Does |
+| --- | --- |
+| `tools [server.asar]` | Lists T3 tools missing from `src/t3.rs`, and ones T3 no longer has. Exits with 1 when any are missing. |
+| `fixtures [server.asar]` | Rewrites `tests/fixtures` with the text T3 now sends, for both harnesses, with and without the optional sections. |
+
+On Windows it finds T3 by itself; elsewhere, give the path to `server.asar` in the app's resources folder.
+
+1. Run `tools`. Add new tools to `TOOLS` in `src/t3.rs`, and to a group; a test fails for a tool without one.
+2. Run `fixtures` and read `git diff tests/fixtures`: that is what T3 changed in its instructions.
+3. Push. The tests in `src/filter.rs`, `src/bin/t3code-claude-trim/main.rs` and `src/bin/t3code-agy-trim/acp.rs` run the filter on the new text.
+4. Compare the result with [stage 2](stage-2-t3-code.md): `t3code-claude-trim --trim-deny … --trim-preview tests/fixtures/t3-append.txt`, and `agy --trim-preview tests/fixtures/t3-acp-instructions.txt` for Antigravity.

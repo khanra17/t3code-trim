@@ -4,7 +4,7 @@ The goal is a Claude Code that carries only the tools and prompt text this workf
 
 Everything is in `~/.claude/settings.json`, with no wrapper. Claude Code needs nothing more: denying a tool removes the tool and the prompt text about it, and the rest of the prompt stays as Anthropic wrote it. The approach follows [How to kill the bloat in Claude Code's system prompt](https://www.aihero.dev/how-to-kill-the-bloat-in-claude-codes-system-prompt).
 
-Checked with Claude Code 2.1.334 on Windows, measured as in [Inspecting](inspecting.md): print mode, Sonnet 5.5, a small git repository, the prompt `Reply with just the word: ok`.
+The tool lists were last checked with Claude Code 2.1.353 (2026-12-21). The token counts are from 2.1.334 on Windows, measured as in [Inspecting](inspecting.md): print mode, Sonnet 5.5, a small git repository, the prompt `Reply with just the word: ok`.
 
 | | Vanilla | Stage 1 |
 | --- | --- | --- |
@@ -31,9 +31,14 @@ The parts of `settings.json` that trim:
       "EnterPlanMode",
       "ExitPlanMode",
       "AskUserQuestion",
+      "SavePlugin",
+      "SendToProject",
+      "SendToProjectContext",
       "Agent(claude-code-guide)",
       "Agent(statusline-setup)",
       "Agent(Plan)",
+      "Agent(claude)",
+      "mcp__claude-code-remote",
       "mcp__claude_ai_Notion",
       "mcp__claude_ai_TickTick"
     ]
@@ -49,7 +54,8 @@ The parts of `settings.json` that trim:
   "deniedMcpServers": [
     { "serverName": "claude.ai Claude Docs" },
     { "serverName": "claude.ai Notion" },
-    { "serverName": "claude.ai TickTick" }
+    { "serverName": "claude.ai TickTick" },
+    { "serverName": "windows" }
   ],
   "enabledPlugins": { "plugin-authoring@builtin": false },
   "syncClaudeAiPlugins": false,
@@ -103,8 +109,8 @@ MCP tools, T3's among them, are deferred too and join this list when a server is
 
 | Status | Types |
 | --- | --- |
-| Removed | `claude-code-guide`, `Plan`, `statusline-setup` |
-| Kept | `claude`, `Explore`, `general-purpose` |
+| Removed | `claude`, `claude-code-guide`, `Plan`, `statusline-setup` |
+| Kept | `Explore`, `general-purpose` |
 
 ### Skills
 
@@ -161,9 +167,13 @@ Claude Code's deny list is a blocklist: a tool added in an update is available u
 | `ReportFindings` | Structured findings for review commands | Not used. |
 | `ListAgents` | Listing agents | Not used. |
 | `DesignSync` | Claude Design | Not used. |
+| `SavePlugin` | Saving a plugin to the claude.ai account | Plugins aren't used. |
+| `SendToProject`, `SendToProjectContext` | The `/send-to-project` command, which posts the session to a Claude Project on claude.ai | Not used. |
+| `mcp__claude-code-remote` | Reading your cloud sessions (`list_events`). A server built into Claude Code, so `deniedMcpServers` isn't needed | Cloud sessions aren't used. Its line in the deferred tools list goes too. |
 | `Agent(claude-code-guide)` | Subagent that answers questions about Claude Code | Not used. |
 | `Agent(statusline-setup)` | Subagent that configures the status line | Not used. |
 | `Agent(Plan)` | Planning subagent | Goes with plan mode. |
+| `Agent(claude)` | Catch-all subagent | `general-purpose` does the same. |
 
 `Agent(...)` rules remove one subagent type and keep the `Agent` tool.
 
@@ -182,14 +192,13 @@ Claude Code's deny list is a blocklist: a tool added in an update is available u
 
 ### Not reviewed yet
 
-Present in 2.1.334 and not yet decided:
+Present in 2.1.353 and not yet decided:
 
-| Tool | What it's for |
+| Item | What it's for |
 | --- | --- |
-| `SendToProject`, `SendToProjectContext` | Used by the `/send-to-project` command, which posts the session to a Claude Project on claude.ai. |
-| Subagent type `claude` | A catch-all agent. In both captures. |
 | Subagent type `web-fetch` | Fetches pages for a session that has no `WebFetch` tool of its own. Seen only in interactive sessions. |
 | `DeferredToolPlaceholder` | About 50 tokens, in both captures. No setting found for it. |
+| The paragraph on `/code-review ultra` in `# Session-specific guidance` | About 165 tokens. Anthropic switches it on from its servers. `Skill(code-review)` denies, `skillOverrides`, `disableRemoteControl` and `disableClaudeAiConnectors` don't remove it. |
 
 Move each one to Denied or Kept after deciding.
 
