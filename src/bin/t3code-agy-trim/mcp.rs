@@ -20,15 +20,17 @@ use std::thread;
 
 use serde_json::{json, Value};
 use t3code_trim::filter::{self, Policy};
-use t3code_trim::{sys, t3};
+use t3code_trim::sys;
+use t3code_trim::t3::{self, Trim};
 
 use crate::{acp, config, NAME};
 
 pub const FLAG: &str = "--trim-mcp";
 pub const BRIDGE_FLAG: &str = "--t3-bridge";
-/// Deny patterns for the filter, comma-separated, set by the wrapper in the
-/// server's environment when it rewrites T3's server entry.
+/// Deny and keep patterns for the filter, comma-separated, set by the wrapper in
+/// the server's environment when it rewrites T3's server entry.
 pub const DENY_ENV: &str = "T3CODE_AGY_TRIM_MCP_DENY";
+pub const KEEP_ENV: &str = "T3CODE_AGY_TRIM_MCP_KEEP";
 
 #[derive(Clone, Copy)]
 enum Pending {
@@ -41,18 +43,15 @@ pub fn main(args: Vec<OsString>) -> ! {
     if args.first().is_some_and(|a| a == BRIDGE_FLAG) {
         bridge();
     }
-    let deny = env::var(DENY_ENV)
-        .unwrap_or_default()
-        .split(',')
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
+    let mut trim = Trim::default();
+    trim.deny(&env::var(DENY_ENV).unwrap_or_default());
+    trim.keep(&env::var(KEEP_ENV).unwrap_or_default());
     let mut args = args.into_iter();
     let Some(command) = args.next() else {
         eprintln!("{NAME}: {FLAG} needs a command");
         exit(2);
     };
-    run(command, args.collect(), Vec::new(), deny);
+    run(command, args.collect(), Vec::new(), trim);
 }
 
 /// The server in the profile's mcp_config.json: starts T3's ACP MCP bridge from
@@ -71,23 +70,19 @@ fn bridge() -> ! {
             "deferred-proxy".to_string(),
         ),
     ];
-    let deny = acp::Rewriter::new(config::load().deny).mcp_deny().to_vec();
-    run(node, args, env, deny);
+    let trim = acp::Rewriter::new(config::load().trim).mcp_trim().clone();
+    run(node, args, env, trim);
 }
 
-fn run(
-    command: OsString,
-    args: Vec<OsString>,
-    extra_env: Vec<(String, String)>,
-    deny: Vec<String>,
-) -> ! {
-    let policy = Arc::new(Policy::new(deny));
+fn run(command: OsString, args: Vec<OsString>, extra_env: Vec<(String, String)>, trim: Trim) -> ! {
+    let policy = Arc::new(trim.policy());
 
     sys::kill_children_with_me();
 
     let mut child = match Command::new(&command)
         .args(&args)
         .env_remove(DENY_ENV)
+        .env_remove(KEEP_ENV)
         .envs(extra_env)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -291,9 +286,9 @@ mod tests {
     use super::*;
 
     fn policy() -> Policy {
-        let mut deny = Vec::new();
-        t3::expand_deny("threads,orchestration", &mut deny);
-        Policy::new(deny)
+        let mut trim = Trim::default();
+        trim.deny("threads,orchestration");
+        trim.policy()
     }
 
     fn line(v: Value) -> Vec<u8> {

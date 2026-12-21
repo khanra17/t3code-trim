@@ -1,7 +1,7 @@
 //! T3 Code's MCP tools, the groups `--trim-deny` accepts, and the T3 features
 //! named in its instructions. Shared by both wrappers.
 
-use crate::filter::Policy;
+use crate::filter::{self, glob, Policy};
 
 /// Prefix of T3's tools as Claude Code names them; deny patterns use it.
 pub const PREFIX: &str = "mcp__t3-code__";
@@ -9,7 +9,7 @@ pub const PREFIX: &str = "mcp__t3-code__";
 /// T3 features named in prose, and the tools that make each one usable. A topic
 /// counts as gone only when every listed tool is denied.
 pub const TOPICS: &[(&[&str], &[&str])] = &[
-    (&["delegat"], &["delegate_task"]),
+    (&["delegat", "reviewer", "reviewers"], &["delegate_task"]),
     (
         &["thread", "threads"],
         &["t3_thread_launch", "t3_thread_read", "create_threads"],
@@ -36,8 +36,9 @@ pub const TOPICS: &[(&[&str], &[&str])] = &[
     (&["t3 tools", "t3 mcp tools"], TOOLS),
 ];
 
-/// T3 Code's tools as of 0.1.14, checked against T3's main branch on
-/// 2026-12-06. Used to tell a tool name such as `link_issue` from other
+/// T3 Code's tools as of 0.1.18 (nightly 20261221.6559), read from the installed
+/// app with `node tools/t3-source.mjs tools`, which also reports tools missing
+/// here after an update. Used to tell a tool name such as `link_issue` from other
 /// snake_case words such as `run_in_background`; names starting with `t3_`, and
 /// names a specific deny pattern matches, count too, so tools added later are
 /// still recognised. A test checks that every tool here belongs to a group.
@@ -114,6 +115,8 @@ pub const TOOLS: &[&str] = &[
     "t3_theme_read",
     "t3_theme_set",
     "t3_thread_configure",
+    "t3_thread_force_stop",
+    "t3_thread_group",
     "t3_thread_handoff",
     "t3_thread_import",
     "t3_thread_interrupt",
@@ -127,6 +130,9 @@ pub const TOOLS: &[&str] = &[
     "t3_thread_transfer",
     "t3_thread_update",
     "t3_thread_wait",
+    "t3_widget_delete",
+    "t3_widget_list",
+    "t3_widget_set",
     "t3_workflow",
     "t3_workflow_stop",
     "t3_worktree_handoff",
@@ -142,10 +148,18 @@ pub const TOOLS: &[&str] = &[
     "write_pull_request_guides",
 ];
 
-/// Tool groups accepted by `--trim-deny`, as deny patterns. Each group is a
-/// feature that is turned off as a whole. `environment` includes the MCP server
-/// tools because T3 ships them in its environment toolkit, and `attachments`
-/// includes `t3_thread_send_attachments` for the same reason.
+/// The proxies through which an ACP agent reaches T3's deferred tools.
+pub const PROXIES: &[&str] = &["tool_search", "tool_call"];
+
+/// The tools T3's ACP server declares directly. An ACP agent reaches every other
+/// one, `task_cancel` included, only through PROXIES.
+const ACP_DIRECT: &[&str] = &["orchestrator_capabilities", "delegate_task", "task_status"];
+
+/// Tool groups accepted by `--trim-deny` and `--trim-keep`, as patterns. Each
+/// group is a feature that is turned off as a whole. `environment` includes the
+/// MCP server tools because T3 ships them in its environment toolkit, and
+/// `attachments` includes `t3_thread_send_attachments` for the same reason.
+/// `workflows` is also part of `threads`.
 pub const GROUPS: &[(&str, &[&str])] = &[
     (
         "orchestration",
@@ -165,6 +179,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "mcp__t3-code__t3_workflow*",
         ],
     ),
+    ("workflows", &["mcp__t3-code__t3_workflow*"]),
     ("projects", &["mcp__t3-code__t3_project_*"]),
     ("theme", &["mcp__t3-code__t3_theme_*"]),
     (
@@ -197,6 +212,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("background-wait", &["mcp__t3-code__t3_background_wait"]),
     ("send-to-user", &["mcp__t3-code__send_to_user"]),
     ("feedback", &["mcp__t3-code__t3_feedback"]),
+    ("widgets", &["mcp__t3-code__t3_widget_*"]),
     ("t3", &["mcp__t3-code__*"]),
 ];
 
@@ -207,10 +223,10 @@ pub fn group(name: &str) -> Option<&'static [&'static str]> {
         .map(|(_, patterns)| *patterns)
 }
 
-/// Expands a comma- or space-separated deny list into patterns: a group name
-/// becomes its patterns, a bare snake_case name a T3 tool, anything else is
-/// kept as written (a Claude Code deny pattern such as `mcp__t3-code__*issue*`).
-pub fn expand_deny(list: &str, out: &mut Vec<String>) {
+/// Expands a comma- or space-separated list into patterns: a group name becomes
+/// its patterns, a bare snake_case name a T3 tool, anything else is kept as
+/// written (a Claude Code deny pattern such as `mcp__t3-code__*issue*`).
+fn expand_list(list: &str, out: &mut Vec<String>) {
     for item in list
         .split([',', ' '])
         .map(str::trim)
@@ -231,21 +247,90 @@ pub fn expand_deny(list: &str, out: &mut Vec<String>) {
     }
 }
 
-/// The T3 tools an ACP agent reaches only through `tool_search` and `tool_call`
-/// (all but the core orchestration tools) that the policy allows.
-pub fn allowed_deferred(policy: &Policy) -> Vec<&'static str> {
-    const CORE: &[&str] = &[
-        "orchestrator_capabilities",
-        "delegate_task",
-        "tool_search",
-        "tool_call",
-    ];
-    TOOLS
-        .iter()
-        .copied()
-        .filter(|t| !CORE.contains(t) && !t.starts_with("task_"))
-        .filter(|t| !policy.is_denied(&format!("{PREFIX}{t}")))
-        .collect()
+/// What the wrapper removes: everything `deny` matches except what `keep` does.
+/// `t3` with a keep list reads "only these T3 tools".
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Trim {
+    pub deny: Vec<String>,
+    pub keep: Vec<String>,
+}
+
+impl Trim {
+    /// Adds a comma- or space-separated list of groups, T3 tools and patterns.
+    pub fn deny(&mut self, list: &str) {
+        expand_list(list, &mut self.deny);
+        self.deny = filter::dedup(std::mem::take(&mut self.deny));
+    }
+
+    pub fn keep(&mut self, list: &str) {
+        expand_list(list, &mut self.keep);
+        self.keep = filter::dedup(std::mem::take(&mut self.keep));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.deny.is_empty()
+    }
+
+    pub fn is_denied(&self, tool: &str) -> bool {
+        self.deny.iter().any(|p| glob(p, tool)) && !self.keep.iter().any(|k| glob(k, tool))
+    }
+
+    /// The same as deny rules without exceptions, which is all Claude Code's
+    /// `--disallowedTools` takes. A pattern that covers a kept tool is replaced
+    /// by the groups inside it that cover none, then by single tool names.
+    pub fn disallowed(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for pattern in &self.deny {
+            if !self.covers_kept(pattern) {
+                out.push(pattern.clone());
+                continue;
+            }
+            let groups: Vec<&str> = GROUPS
+                .iter()
+                .flat_map(|(_, patterns)| patterns.iter().copied())
+                .filter(|g| glob(pattern, g) && !self.covers_kept(g))
+                .collect();
+            out.extend(groups.iter().map(|g| g.to_string()));
+            out.extend(
+                TOOLS
+                    .iter()
+                    .map(|t| format!("{PREFIX}{t}"))
+                    .filter(|t| glob(pattern, t) && self.is_denied(t))
+                    .filter(|t| !groups.iter().any(|g| glob(g, t))),
+            );
+        }
+        filter::dedup(out)
+    }
+
+    fn covers_kept(&self, pattern: &str) -> bool {
+        self.keep.iter().any(|k| {
+            glob(pattern, k)
+                || TOOLS
+                    .iter()
+                    .map(|t| format!("{PREFIX}{t}"))
+                    .any(|t| glob(k, &t) && glob(pattern, &t))
+        })
+    }
+
+    /// Denies PROXIES when no tool is left to reach through them, else keeps
+    /// them, for an ACP agent.
+    pub fn settle_proxies(&mut self) {
+        let needed = TOOLS
+            .iter()
+            .filter(|t| !ACP_DIRECT.contains(t))
+            .any(|t| !self.is_denied(&format!("{PREFIX}{t}")));
+        let list = if needed {
+            &mut self.keep
+        } else {
+            &mut self.deny
+        };
+        list.extend(PROXIES.iter().map(|t| format!("{PREFIX}{t}")));
+    }
+
+    /// A policy with nothing but this list.
+    pub fn policy(&self) -> Policy {
+        Policy::new(Vec::new()).with_trim(self.clone())
+    }
 }
 
 /// Prints each group and its patterns, for `--trim-help`.
@@ -258,7 +343,6 @@ pub fn print_groups() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::filter::glob;
 
     fn covers(g: &str, tool: &str) -> bool {
         group(g)
@@ -287,6 +371,10 @@ mod tests {
         assert!(covers("threads", "t3_workflow"));
         assert!(covers("threads", "t3_workflow_stop"));
         assert!(covers("attachments", "t3_thread_send_attachments"));
+        assert!(covers("workflows", "t3_workflow_stop"));
+        assert!(covers("threads", "t3_thread_group"));
+        assert!(covers("threads", "t3_thread_force_stop"));
+        assert!(covers("widgets", "t3_widget_set"));
         assert!(covers("feedback", "t3_feedback"));
         assert!(!covers("attachments", "t3_thread_send"));
     }
@@ -294,7 +382,7 @@ mod tests {
     #[test]
     fn deny_list_expands_groups_tools_and_patterns() {
         let mut out = Vec::new();
-        expand_deny("ci, link_issue,Agent mcp__x__*", &mut out);
+        expand_list("ci, link_issue,Agent mcp__x__*", &mut out);
         assert_eq!(
             out,
             [
@@ -306,13 +394,64 @@ mod tests {
         );
     }
 
+    fn trim(deny: &str, keep: &str) -> Trim {
+        let mut t = Trim::default();
+        t.deny(deny);
+        t.keep(keep);
+        t
+    }
+
+    /// Every T3 tool the exception-free rules leave is one the list allows.
     #[test]
-    fn deferred_tools_follow_the_policy() {
-        let mut deny = Vec::new();
-        expand_deny("t3", &mut deny);
-        assert!(allowed_deferred(&Policy::new(deny)).is_empty());
-        let all = allowed_deferred(&Policy::new(vec![]));
-        assert!(all.contains(&"html_render") && all.contains(&"t3_thread_read"));
-        assert!(!all.contains(&"delegate_task") && !all.contains(&"task_status"));
+    fn disallowed_rules_match_the_list() {
+        for (deny, keep) in [
+            ("t3", "delegate_task,t3_thread_read,html,t3_project_list"),
+            ("threads,ci", "t3_thread_launch"),
+            ("t3", "threads"),
+            ("threads,projects,Agent", ""),
+            ("t3", ""),
+        ] {
+            let t = trim(deny, keep);
+            let rules = t.disallowed();
+            for tool in TOOLS {
+                let full = format!("{PREFIX}{tool}");
+                assert_eq!(
+                    rules.iter().any(|r| glob(r, &full)),
+                    t.is_denied(&full),
+                    "{tool} with deny {deny}, keep {keep}: {rules:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn disallowed_keeps_whole_groups_as_patterns() {
+        // Patterns also cover tools T3 adds to a group later.
+        let rules = trim("t3,Agent", "t3_thread_read").disallowed();
+        assert!(rules.contains(&"mcp__t3-code__*pull_request*".to_string()));
+        assert!(rules.contains(&"mcp__t3-code__t3_widget_*".to_string()));
+        assert!(rules.contains(&"mcp__t3-code__t3_thread_send".to_string()));
+        assert!(rules.contains(&"Agent".to_string()));
+        assert!(!rules.contains(&"mcp__t3-code__*".to_string()));
+        assert_eq!(
+            trim("ci,link_issue", "").disallowed(),
+            ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]
+        );
+    }
+
+    #[test]
+    fn proxies_stay_while_a_deferred_tool_is_allowed() {
+        let denied = |keep: &str| {
+            let mut t = trim("t3", keep);
+            t.settle_proxies();
+            t.is_denied("mcp__t3-code__tool_call")
+        };
+        assert!(denied(""));
+        assert!(denied(
+            "delegate_task,orchestrator_capabilities,task_status"
+        ));
+        // task_cancel is not declared directly, so it needs the proxies.
+        assert!(!denied("delegate_task,task_cancel"));
+        assert!(!denied("html"));
     }
 }

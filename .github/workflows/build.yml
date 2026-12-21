@@ -16,6 +16,9 @@ jobs:
   build:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    # GitHub sometimes has no macOS runner free. That must not fail the other
+    # builds or block a release.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:

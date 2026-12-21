@@ -4,10 +4,11 @@
 //! T3 Code hands its extra instructions to the Agent SDK as
 //! `systemPrompt.append`, and the SDK sends them to Claude Code as
 //! `appendSystemPrompt` in the first stdin message, an `initialize` control
-//! request. This wrapper rewrites only that field, removing what concerns
-//! denied tools (see filter.rs). Everything else passes through untouched:
-//! - stdout and stderr are inherited, so the wrapper never sees them;
-//! - stdin is relayed line by line until `initialize` has passed, then copied raw.
+//! request. With browser or device access on, T3 also answers the `SubagentStart`
+//! hook with instructions for Claude Code's own subagents. This wrapper rewrites
+//! only those two texts, removing what concerns denied tools (see filter.rs).
+//! Everything else passes through untouched: stdin is relayed line by line, and
+//! stdout and stderr are inherited, so the wrapper never sees them.
 //!
 //! Any surprise (no `initialize`, a renamed field, invalid JSON) forwards the
 //! original bytes unchanged, so the worst case is the full prompt.
@@ -15,10 +16,12 @@
 //! Denied tools come from, merged:
 //! - `permissions.deny` in ~/.claude/settings.json (or $CLAUDE_CONFIG_DIR) and in
 //!   the working directory's .claude/settings.json and .claude/settings.local.json,
-//!   plus `disableWorkflows` (Workflow) and `disableArtifact` (Artifact*);
+//!   plus `disableWorkflows` (Workflow) and `disableArtifact` (Artifact*), or the
+//!   newer `enableWorkflows` and `enableArtifact` set to false;
 //! - `--disallowedTools` arguments the caller already passes;
-//! - the `deny` option. Its tools are also passed on as `--disallowedTools`, so
-//!   the tools themselves are removed too. Groups: see t3::GROUPS.
+//! - the `deny` option, minus the `keep` option. Its tools are also passed on as
+//!   `--disallowedTools`, so the tools themselves are removed too. Groups: see
+//!   t3::GROUPS.
 //!
 //! Options are launch arguments, consumed here and never passed to Claude Code,
 //! or T3CODE_CLAUDE_TRIM_* variables (see print_help). t3code-agy-trim takes the
@@ -28,24 +31,25 @@
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command, Stdio};
 use std::thread;
 
 use t3code_trim::filter::{self, Policy};
-use t3code_trim::{sys, t3};
+use t3code_trim::sys;
+use t3code_trim::t3::{self, Trim};
 
 const NAME: &str = "t3code-claude-trim";
 const ENV: &str = "T3CODE_CLAUDE_TRIM_";
 
-/// `initialize` is the first message; stop looking after a few lines.
+/// `initialize` is the first message; stop looking for it after a few lines.
 const SCAN_LINES: usize = 8;
 
 #[derive(Default)]
 struct Options {
     passthrough: Vec<OsString>,
-    deny: Vec<String>,
+    trim: Trim,
     target: Option<PathBuf>,
     log: Option<PathBuf>,
     disable: bool,
@@ -62,8 +66,7 @@ fn main() {
     let caller_denied = disallowed_args(&opts.passthrough);
     let mut patterns = settings_patterns();
     patterns.extend(caller_denied);
-    patterns.extend(opts.deny.iter().cloned());
-    let policy = Policy::new(filter::dedup(patterns));
+    let policy = Policy::new(filter::dedup(patterns)).with_trim(opts.trim.clone());
 
     if let Some(path) = opts.preview {
         preview(&policy, &path);
@@ -71,10 +74,10 @@ fn main() {
     }
 
     let mut args = opts.passthrough;
-    if !opts.disable && !opts.deny.is_empty() {
+    if !opts.disable && !opts.trim.is_empty() {
         // `=` keeps the variadic flag from swallowing whatever argument follows.
         let mut flag = OsString::from("--disallowedTools=");
-        flag.push(opts.deny.join(","));
+        flag.push(opts.trim.disallowed().join(","));
         args.insert(0, flag);
     }
 
@@ -128,7 +131,10 @@ fn parse(args: impl Iterator<Item = OsString>, var: impl Fn(&str) -> Option<Stri
         ..Options::default()
     };
     if let Some(v) = var("DENY") {
-        t3::expand_deny(&v, &mut opts.deny);
+        opts.trim.deny(&v);
+    }
+    if let Some(v) = var("KEEP") {
+        opts.trim.keep(&v);
     }
     let mut it = args;
     while let Some(arg) = it.next() {
@@ -145,7 +151,12 @@ fn parse(args: impl Iterator<Item = OsString>, var: impl Fn(&str) -> Option<Stri
         match name.as_str() {
             "--trim-deny" => {
                 if let Some(v) = value() {
-                    t3::expand_deny(&v, &mut opts.deny);
+                    opts.trim.deny(&v);
+                }
+            }
+            "--trim-keep" => {
+                if let Some(v) = value() {
+                    opts.trim.keep(&v);
                 }
             }
             "--trim-target" => opts.target = value().map(PathBuf::from),
@@ -156,7 +167,6 @@ fn parse(args: impl Iterator<Item = OsString>, var: impl Fn(&str) -> Option<Stri
             _ => opts.passthrough.push(arg),
         }
     }
-    opts.deny = filter::dedup(std::mem::take(&mut opts.deny));
     opts
 }
 
@@ -210,6 +220,7 @@ fn print_help() {
 Set it as T3 Code's Claude binary path. Options, as launch arguments (all other
 arguments go to Claude Code) or {ENV}* variables:
   --trim-deny <list>     DENY       groups, T3 tool names or deny patterns to remove
+  --trim-keep <list>     KEEP       groups or T3 tool names to keep although the deny list covers them
   --trim-target <path>   TARGET     the real Claude Code (default: ~/.local/bin/claude)
   --trim-log <file>      LOG        append what each rewrite removed to this file
   --trim-disable         DISABLE=1  pass everything through unchanged
@@ -251,10 +262,11 @@ fn read_settings(path: &Path, out: &mut Vec<String>) {
     if let Some(deny) = json.pointer("/permissions/deny").and_then(|d| d.as_array()) {
         out.extend(deny.iter().filter_map(|v| v.as_str()).map(String::from));
     }
-    if json.get("disableWorkflows").and_then(|v| v.as_bool()) == Some(true) {
+    let is = |key: &str, value: bool| json.get(key).and_then(|v| v.as_bool()) == Some(value);
+    if is("disableWorkflows", true) || is("enableWorkflows", false) {
         out.push("Workflow".into());
     }
-    if json.get("disableArtifact").and_then(|v| v.as_bool()) == Some(true) {
+    if is("disableArtifact", true) || is("enableArtifact", false) {
         out.push("Artifact*".into());
     }
 }
@@ -280,49 +292,42 @@ fn preview(policy: &Policy, path: &Path) {
     }
 }
 
-/// Relays stdin to the child. Lines are inspected only until `initialize` has
-/// passed; after that it is a plain byte copy.
+/// Relays stdin to the child line by line, rewriting T3's two texts.
 fn relay_stdin(mut out: std::process::ChildStdin, rewrite: Option<(Policy, Option<PathBuf>)>) {
     let stdin = io::stdin();
     let mut reader = BufReader::with_capacity(64 * 1024, stdin.lock());
-    if let Some((policy, log)) = rewrite {
-        let mut line = Vec::new();
-        for _ in 0..SCAN_LINES {
-            line.clear();
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) | Err(_) => return,
-                Ok(_) => {}
-            }
-            let (bytes, done) = match rewrite_initialize(&policy, log.as_deref(), &line) {
-                Some(new_line) => (new_line, true),
-                None => (std::mem::take(&mut line), false),
-            };
-            if out.write_all(&bytes).and_then(|_| out.flush()).is_err() {
-                return;
-            }
-            if done {
-                break;
-            }
-        }
-    }
-    // Raw copy for the rest of the session; drops `out` (EOF to the child) at the end.
-    let mut buf = [0u8; 16 * 1024];
+    let mut line = Vec::new();
+    let mut count = 0;
+    // Returning drops `out`, which is EOF to the child.
     loop {
-        match reader.read(&mut buf) {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
             Ok(0) | Err(_) => return,
-            Ok(n) => {
-                if out.write_all(&buf[..n]).and_then(|_| out.flush()).is_err() {
-                    return;
-                }
-            }
+            Ok(_) => {}
+        }
+        count += 1;
+        let rewritten = rewrite.as_ref().and_then(|(policy, log)| {
+            let log = log.as_deref();
+            let initialize = (count <= SCAN_LINES)
+                .then(|| rewrite_initialize(policy, log, &line))
+                .flatten();
+            initialize.or_else(|| rewrite_subagent_start(policy, log, &line))
+        });
+        let bytes = rewritten.as_deref().unwrap_or(&line);
+        if out.write_all(bytes).and_then(|_| out.flush()).is_err() {
+            return;
         }
     }
 }
 
-/// Returns the rewritten line when `line` is the `initialize` control request.
-/// A request with nothing to remove is returned as is, so the scan still stops.
+fn contains(line: &[u8], needle: &[u8]) -> bool {
+    line.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Returns the rewritten line when `line` is the `initialize` control request
+/// and T3's instructions in it have something to remove.
 fn rewrite_initialize(policy: &Policy, log: Option<&Path>, line: &[u8]) -> Option<Vec<u8>> {
-    if !line.windows(12).any(|w| w == b"\"initialize\"") {
+    if !contains(line, b"\"initialize\"") {
         return None;
     }
     let mut msg: serde_json::Value = serde_json::from_slice(line).ok()?;
@@ -330,12 +335,10 @@ fn rewrite_initialize(policy: &Policy, log: Option<&Path>, line: &[u8]) -> Optio
     if request.get("subtype")?.as_str()? != "initialize" {
         return None;
     }
-    let Some(append) = request.get("appendSystemPrompt").and_then(|v| v.as_str()) else {
-        return Some(line.to_vec());
-    };
+    let append = request.get("appendSystemPrompt")?.as_str()?;
     let (trimmed, dropped) = filter::filter(policy, append);
     if dropped.is_empty() {
-        return Some(line.to_vec());
+        return None;
     }
     sys::log_removed(
         log,
@@ -345,6 +348,37 @@ fn rewrite_initialize(policy: &Policy, log: Option<&Path>, line: &[u8]) -> Optio
         &dropped,
     );
     request["appendSystemPrompt"] = serde_json::Value::String(trimmed);
+    sys::json_line(&msg, line)
+}
+
+/// Returns the rewritten line when `line` is T3's answer to the `SubagentStart`
+/// hook, whose text goes to one of Claude Code's own subagents.
+fn rewrite_subagent_start(policy: &Policy, log: Option<&Path>, line: &[u8]) -> Option<Vec<u8>> {
+    // The answer is short; skip the search in long lines such as pasted images.
+    if line.len() > 256 * 1024 || !contains(line, b"\"SubagentStart\"") {
+        return None;
+    }
+    let mut msg: serde_json::Value = serde_json::from_slice(line).ok()?;
+    if msg.get("type")?.as_str()? != "control_response" {
+        return None;
+    }
+    let output = msg
+        .pointer_mut("/response/response/hookSpecificOutput")?
+        .as_object_mut()?;
+    if output.get("hookEventName")?.as_str()? != "SubagentStart" {
+        return None;
+    }
+    let text = output.get("additionalContext")?.as_str()?;
+    let (trimmed, dropped) = filter::filter(policy, text);
+    if dropped.is_empty() {
+        return None;
+    }
+    sys::log_removed(log, "SubagentStart", text.len(), trimmed.len(), &dropped);
+    if trimmed.trim().is_empty() {
+        output.remove("additionalContext");
+    } else {
+        output.insert("additionalContext".into(), trimmed.into());
+    }
     sys::json_line(&msg, line)
 }
 
@@ -362,6 +396,7 @@ mod tests {
             &[
                 "--trim-deny",
                 "ci,link_issue",
+                "--trim-keep=ci_logs",
                 "--model",
                 "x",
                 "--trim-log=/l",
@@ -371,7 +406,11 @@ mod tests {
             ],
             |_| None,
         );
-        assert_eq!(o.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]);
+        assert_eq!(
+            o.trim.deny,
+            ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]
+        );
+        assert_eq!(o.trim.keep, ["mcp__t3-code__ci_logs"]);
         assert_eq!(o.log, Some(PathBuf::from("/l")));
         assert_eq!(o.target, Some(PathBuf::from("/c")));
         assert_eq!(o.passthrough, ["--model", "x", "--disallowedTools=Agent"]);
@@ -384,12 +423,14 @@ mod tests {
             &["--trim-deny=issues", "--trim-target", "/arg"],
             |name| match name {
                 "DENY" => Some("ci".into()),
+                "KEEP" => Some("ci_logs".into()),
                 "TARGET" => Some("/var".into()),
                 "DISABLE" => Some("1".into()),
                 _ => None,
             },
         );
-        assert_eq!(o.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__*issue*"]);
+        assert_eq!(o.trim.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__*issue*"]);
+        assert_eq!(o.trim.keep, ["mcp__t3-code__ci_logs"]);
         assert_eq!(o.target, Some(PathBuf::from("/arg")));
         assert!(o.disable);
     }
@@ -406,5 +447,69 @@ mod tests {
         .map(OsString::from)
         .to_vec();
         assert_eq!(disallowed_args(&args), ["A", "B", "C", "D"]);
+    }
+
+    /// T3's browser section, as it answers the hook with.
+    const BROWSER: &str = "## T3 Code browser\n\nWhen browser work was asked, `preview_*` is the browser you share with the user: `preview_status` first, then `preview_open` if no tab can be automated.";
+
+    fn hook_answer(text: &str) -> Vec<u8> {
+        let msg = serde_json::json!({
+            "type": "control_response",
+            "response": { "subtype": "success", "request_id": "r", "response": {
+                "hookSpecificOutput": { "hookEventName": "SubagentStart", "additionalContext": text }
+            } }
+        });
+        let mut line = serde_json::to_vec(&msg).unwrap();
+        line.push(b'\n');
+        line
+    }
+
+    fn policy(deny: &str) -> Policy {
+        let mut trim = Trim::default();
+        trim.deny(deny);
+        trim.policy()
+    }
+
+    #[test]
+    fn subagent_instructions_are_filtered() {
+        let context = |line: &[u8]| {
+            let msg: serde_json::Value = serde_json::from_slice(line).unwrap();
+            msg.pointer("/response/response/hookSpecificOutput/additionalContext")
+                .and_then(|v| v.as_str().map(String::from))
+        };
+        let out = rewrite_subagent_start(&policy("preview"), None, &hook_answer(BROWSER)).unwrap();
+        assert!(out.ends_with(b"}\n"));
+        assert_eq!(context(&out), None);
+
+        let both = format!("{BROWSER}\n\nUse `html_render` for charts.");
+        let out = rewrite_subagent_start(&policy("preview"), None, &hook_answer(&both)).unwrap();
+        let left = context(&out).unwrap();
+        assert!(left.contains("`html_render`") && !left.contains("preview_"));
+
+        assert!(rewrite_subagent_start(&policy("ci"), None, &hook_answer(BROWSER)).is_none());
+    }
+
+    #[test]
+    fn only_t3_texts_are_rewritten() {
+        let p = policy("t3");
+        let user = b"{\"type\":\"user\",\"message\":\"\\\"SubagentStart\\\" preview_open\"}\n";
+        assert!(rewrite_subagent_start(&p, None, user).is_none());
+        assert!(rewrite_initialize(&p, None, user).is_none());
+        let init = serde_json::json!({
+            "type": "control_request", "request_id": "1",
+            "request": { "subtype": "initialize", "appendSystemPrompt": BROWSER, "hooks": null }
+        });
+        let mut line = serde_json::to_vec(&init).unwrap();
+        line.push(b'\n');
+        let out: serde_json::Value =
+            serde_json::from_slice(&rewrite_initialize(&p, None, &line).unwrap()).unwrap();
+        assert_eq!(
+            out["request"]["appendSystemPrompt"]
+                .as_str()
+                .unwrap()
+                .trim(),
+            ""
+        );
+        assert!(out["request"]["hooks"].is_null());
     }
 }

@@ -58,7 +58,7 @@ fn main() {
         if let (true, Some(dir)) = (config.link_agents, &gemini_dir) {
             profile::link_agents(dir);
         }
-        let mut r = Rewriter::new(config.deny.clone());
+        let mut r = Rewriter::new(config.trim.clone());
         let mut agent_mode = false;
         if let Some(agent) = config.agent.as_ref().filter(|_| !has_agent_flag(&args)) {
             args.push("--agent".into());
@@ -73,7 +73,7 @@ fn main() {
             }
             agent_mode = true;
         }
-        if agent_mode || !config.deny.is_empty() {
+        if agent_mode || !config.trim.is_empty() {
             r.log = config.log.clone();
             rewriter = Some(r);
         }
@@ -161,6 +161,7 @@ fn print_help() {
 Set this agy as T3 Code's Antigravity binary path. Options, as keys in {NAME}.json
 next to it or {ENV}* variables:
   deny           DENY       groups, T3 tool names or deny patterns to remove
+  keep           KEEP       groups or T3 tool names to keep although the deny list covers them
   target         TARGET     the real agy (default: agy on PATH, else T3 Code's managed runtime)
   log            LOG        append what each rewrite removed to this file
   disable        DISABLE=1  pass everything through unchanged, but still add acpArgs
@@ -168,7 +169,7 @@ next to it or {ENV}* variables:
   linkAgents     link the T3 profile's config/agents to ~/.gemini/config/agents (default true)
   t3McpInAgent   with an agent, serve T3's tools from the profile's mcp_config.json (default true)
   acpArgs        extra arguments for `agy acp`, such as --cloud_code_endpoint for a capture
-{ENV}CONFIG names another options file. The first four are t3code-claude-trim's --trim-* options.
+{ENV}CONFIG names another options file. The first five are t3code-claude-trim's --trim-* options.
 
   --trim-preview <file>  print a captured <t3_code_instructions> block as it would be filtered, then exit
   --trim-help            show this help
@@ -185,7 +186,7 @@ fn preview(path: Option<PathBuf>) {
         eprintln!("usage: agy --trim-preview <file>");
         exit(2);
     };
-    let r = Rewriter::new(config::load().deny);
+    let r = Rewriter::new(config::load().trim);
     let mut removed = Vec::new();
     let out = r.instructions(&text, &mut removed);
     print!("{out}");

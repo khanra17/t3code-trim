@@ -9,20 +9,30 @@
 //!    snake_case names such as `link_pull_request` or `preview_*` (checked as
 //!    `mcp__t3-code__<name>` and as written), and Claude Code's own tool names
 //!    such as `Agent` or `Workflow`.
-//! 2. A line is dropped when its first sentence names a denied tool, when every
-//!    tool it names is denied, or when its first sentence names no available
-//!    tool and is about a T3 feature whose tools are all denied (threads,
-//!    delegates, PRs, issues, devices, schedules, secrets, linked machines).
-//! 3. Otherwise only sentences naming a denied tool are dropped, plus the
+//! 2. A denied name that is only an item of a list, or in a closing "never …",
+//!    is taken out of its sentence, so a rule about allowed tools, or one such
+//!    as "Never fall back to native tools, Workflow or CLIs.", survives.
+//! 3. A line is dropped when every tool it names is denied, or when its first
+//!    sentence names no available tool and is about a T3 feature whose tools
+//!    are all denied (threads, delegates, PRs, issues, devices, schedules,
+//!    secrets, linked machines).
+//! 4. Otherwise only sentences naming a denied tool are dropped, plus the
 //!    tool-free sentences right after them, which continue the same thought.
-//!    Sentences naming only available tools, such as Claude's own `Agent`, stay.
-//! 4. A tag block (`<pull_request_linking>`) or heading left with no content is
+//!    When the first sentence goes, a later one stays only if it stands on its
+//!    own. Sentences naming only available tools, such as Claude's own `Agent`,
+//!    stay.
+//! 5. A tag block (`<pull_request_linking>`) or heading left with no content is
 //!    removed with it.
 
-use crate::t3::{PREFIX as T3_PREFIX, TOOLS as T3_TOOLS, TOPICS};
+use crate::t3::{Trim, PREFIX as T3_PREFIX, PROXIES, TOOLS as T3_TOOLS, TOPICS};
 
+#[derive(Default)]
 pub struct Policy {
     patterns: Vec<String>,
+    /// The wrapper's own list, which can have exceptions.
+    trim: Trim,
+    /// Sentences containing one of these are dropped like ones naming a denied tool.
+    markers: Vec<&'static str>,
 }
 
 /// Claude Code's own tool names, recognised in prose without backticks.
@@ -66,28 +76,65 @@ impl Policy {
             .into_iter()
             .filter(|p| !p.contains('(') && !p.is_empty())
             .collect();
-        Policy { patterns }
+        Policy {
+            patterns,
+            ..Policy::default()
+        }
+    }
+
+    pub fn with_trim(mut self, trim: Trim) -> Self {
+        self.trim = trim;
+        self
+    }
+
+    pub fn with_markers(mut self, markers: &[&'static str]) -> Self {
+        self.markers = markers.to_vec();
+        self
     }
 
     pub fn is_denied(&self, tool: &str) -> bool {
-        self.patterns.iter().any(|p| glob(p, tool))
+        self.patterns.iter().any(|p| glob(p, tool)) || self.trim.is_denied(tool)
     }
 
+    /// A wildcard such as `t3_thread_*` is denied when every T3 tool it matches is.
     fn short_denied(&self, short: &str) -> bool {
+        if short.contains('*') {
+            let mut known = T3_TOOLS.iter().filter(|t| glob(short, t)).peekable();
+            if known.peek().is_some() {
+                return known.all(|t| self.is_denied(&format!("{T3_PREFIX}{t}")));
+            }
+        }
         let probe = short.replace('*', "x");
         self.is_denied(&format!("{T3_PREFIX}{probe}")) || self.is_denied(&probe)
     }
 
     /// Whether a snake_case word names a T3 tool (see T3_TOOLS).
     fn is_t3_tool(&self, short: &str) -> bool {
-        if short.starts_with("t3_") || T3_TOOLS.iter().any(|t| glob(short, t)) {
+        if short.starts_with("t3_")
+            || PROXIES.contains(&short)
+            || T3_TOOLS.iter().any(|t| glob(short, t))
+        {
             return true;
         }
         let full = format!("{T3_PREFIX}{}", short.replace('*', "x"));
         self.patterns
             .iter()
+            .chain(&self.trim.deny)
             .filter(|p| !(p.as_str() == "*" || p.ends_with("__*")))
             .any(|p| glob(p, &full))
+    }
+
+    /// Whether a word names a tool, and if so whether it is denied.
+    fn status(&self, word: &str) -> Option<bool> {
+        if let Some(rest) = word.strip_prefix("mcp__") {
+            (!rest.is_empty()).then(|| self.is_denied(&word.replace('*', "x")))
+        } else if is_snake(word) && self.is_t3_tool(word) {
+            Some(self.short_denied(word))
+        } else if CLAUDE_TOOLS.contains(&word) {
+            Some(self.is_denied(word))
+        } else {
+            None
+        }
     }
 }
 
@@ -98,33 +145,40 @@ struct Refs {
 }
 
 fn refs(policy: &Policy, sentence: &str) -> Refs {
-    let mut r = Refs::default();
-    for raw in
-        sentence.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '*' || c == '-'))
-    {
-        let token = raw.trim_matches('-');
-        if token.is_empty() {
-            continue;
-        }
-        let denied = if let Some(rest) = token.strip_prefix("mcp__") {
-            if rest.is_empty() {
-                continue;
-            }
-            Some(policy.is_denied(&token.replace('*', "x")))
-        } else if is_snake(token) && policy.is_t3_tool(token) {
-            Some(policy.short_denied(token))
-        } else if CLAUDE_TOOLS.contains(&token) {
-            Some(policy.is_denied(token))
-        } else {
-            None
-        };
-        match denied {
+    let mut r = Refs {
+        denied: policy.markers.iter().any(|m| sentence.contains(m)),
+        available: false,
+    };
+    for (start, end) in words(sentence) {
+        match policy.status(&sentence[start..end]) {
             Some(true) => r.denied = true,
             Some(false) => r.available = true,
             None => {}
         }
     }
     r
+}
+
+/// Byte ranges of the words that can be tool names.
+fn words(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, b) in text.bytes().chain([b' ']).enumerate() {
+        let part = b.is_ascii_alphanumeric() || matches!(b, b'_' | b'*' | b'-');
+        match (part, start) {
+            (true, None) => start = Some(i),
+            (false, Some(from)) => {
+                let word = text[from..i].trim_matches('-');
+                if !word.is_empty() {
+                    let lead = text[from..i].len() - text[from..i].trim_start_matches('-').len();
+                    out.push((from + lead, from + lead + word.len()));
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn is_snake(token: &str) -> bool {
@@ -136,6 +190,133 @@ fn is_snake(token: &str) -> bool {
         && token
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'*')
+}
+
+/// Takes denied names out of a sentence that is about something else: items of a
+/// list, and a closing "never …" clause. None when a denied name can't go
+/// without breaking the sentence, or the sentence has nothing else to say.
+fn without_denied_items(policy: &Policy, sentence: &str) -> Option<String> {
+    let forbids = ["Never ", "Don't ", "Do not "]
+        .iter()
+        .any(|p| sentence.starts_with(p));
+    let r = refs(policy, sentence);
+    if !r.denied || !(r.available || forbids) {
+        return None;
+    }
+    let mut s = sentence.to_string();
+    // Every round makes the sentence shorter.
+    while let Some((start, end)) = first_denied(policy, &s) {
+        let (from, to) = removable(policy, &s, start, end)?;
+        s.replace_range(from..to, "");
+    }
+    // Features named in the same list, such as "pull requests".
+    for (names, tools) in TOPICS {
+        if tools.iter().all(|t| policy.short_denied(t)) {
+            for name in *names {
+                s = s.replace(&format!(", {name},"), ",");
+            }
+        }
+    }
+    (!refs(policy, &s).denied).then_some(s)
+}
+
+/// The first denied name, with the backticks around it.
+fn first_denied(policy: &Policy, s: &str) -> Option<(usize, usize)> {
+    words(s)
+        .into_iter()
+        .find(|&(a, b)| policy.status(&s[a..b]) == Some(true))
+        .map(|(a, b)| {
+            if s[..a].ends_with('`') && s[b..].starts_with('`') {
+                (a - 1, b + 1)
+            } else {
+                (a, b)
+            }
+        })
+}
+
+/// What to remove so that the name at `start..end` goes and the list around it
+/// still reads.
+fn removable(policy: &Policy, s: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    const JOINS: [&str; 4] = [", or ", ", and ", " or ", " and "];
+    let (left, right) = (&s[..start], &s[end..]);
+    let is_name = |text: &str| {
+        text.starts_with('`')
+            || words(text)
+                .first()
+                .is_some_and(|&(a, b)| a == 0 && policy.status(&text[a..b]).is_some())
+    };
+    let joined = |text: &str| JOINS.iter().find(|j| text.starts_with(**j)).copied();
+    // "If asked, X" opens with a clause, not with a list item.
+    let after_clause = left.strip_suffix(", ").is_some_and(|l| {
+        !l.contains(',')
+            && [
+                "If ", "When ", "For ", "In ", "On ", "To ", "After ", "Before ",
+            ]
+            .iter()
+            .any(|w| l.starts_with(w))
+    });
+
+    // "A, X, B", "(A, X)", "A, X or B"
+    if left.ends_with(", ")
+        && !after_clause
+        && (right.starts_with([',', ')']) || joined(right).is_some())
+    {
+        return Some((start - 2, end));
+    }
+    // "A or X", "A, B and X"
+    for join in JOINS {
+        let Some(before) = left.strip_suffix(join) else {
+            continue;
+        };
+        let last_item = before.rsplit(", ").next().unwrap_or(before);
+        let last_word = words(before).last().copied();
+        let after_name = before.ends_with('`')
+            || last_word
+                .is_some_and(|(a, b)| b == before.len() && policy.status(&before[a..b]).is_some());
+        let in_list = before.contains(", ") && last_item.split(' ').count() <= 2;
+        return (after_name || in_list).then_some((before.len(), end));
+    }
+    // "(X, B", "like X, B", "X or B"
+    if let Some(next) = right.strip_prefix(", ") {
+        let opens = after_clause || ["(", "like ", ": "].iter().any(|o| left.ends_with(o));
+        if opens && is_name(next) {
+            return Some((start, end + 2));
+        }
+    }
+    if let Some(join) = joined(right) {
+        if is_name(&right[join.len()..]) {
+            return Some((start, end + join.len()));
+        }
+    }
+    // "Use A, never X."
+    let at = left.rfind(", never ")?;
+    let close = s.trim_end_matches(['.', '!']).len();
+    (end <= close && !refs(policy, &s[at..]).available).then_some((at, close))
+}
+
+/// Whether a sentence makes sense without the one before it.
+fn stands_alone(sentence: &str) -> bool {
+    const POINTERS: &[&str] = &[
+        "it",
+        "its",
+        "them",
+        "they",
+        "their",
+        "this",
+        "that",
+        "these",
+        "those",
+        "there",
+        "then",
+        "instead",
+        "else",
+        "otherwise",
+        "also",
+        "again",
+    ];
+    !sentence
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| POINTERS.contains(&w.to_ascii_lowercase().as_str()))
 }
 
 /// True when the sentence is about a T3 feature whose tools are all denied.
@@ -247,38 +428,47 @@ fn kind(line: &str) -> Kind {
 fn filter_line(policy: &Policy, line: &str, dropped: &mut Vec<String>) -> Option<String> {
     let body_start = list_prefix(line);
     let (prefix, body) = line.split_at(body_start);
-    let parts = sentences(body);
-    if parts.is_empty() {
+    let mut trimmed = Vec::new();
+    let scored: Vec<(String, Refs)> = sentences(body)
+        .into_iter()
+        .map(|s| match without_denied_items(policy, s) {
+            Some(shorter) => {
+                trimmed.push(format!("names in: {}", summary(s)));
+                let r = refs(policy, &shorter);
+                (shorter, r)
+            }
+            None => (s.to_string(), refs(policy, s)),
+        })
+        .collect();
+    let Some((first, first_refs)) = scored.first() else {
         return Some(line.to_string());
-    }
-    let scored: Vec<(&str, Refs)> = parts.iter().map(|s| (*s, refs(policy, s))).collect();
-    let first = &scored[0].1;
+    };
     let any_denied = scored.iter().any(|(_, r)| r.denied);
     let any_available = scored.iter().any(|(_, r)| r.available);
-    let drop_line = first.denied
-        || (any_denied && !any_available)
-        || (!first.available && topic_gone(policy, scored[0].0));
-    if drop_line {
+    if (any_denied && !any_available) || (!first_refs.available && topic_gone(policy, first)) {
         dropped.push(summary(line));
         return None;
     }
-    if !any_denied {
+    if !any_denied && trimmed.is_empty() {
         return Some(line.to_string());
     }
+    let lost_topic = first_refs.denied;
     let mut kept = Vec::new();
     let mut after_drop = false;
     for (sentence, r) in &scored {
-        if r.denied || (after_drop && !r.available) {
+        let orphan = lost_topic && kept.is_empty() && !stands_alone(sentence);
+        if r.denied || (after_drop && !r.available) || orphan {
             dropped.push(summary(sentence));
             after_drop = true;
         } else {
-            kept.push(*sentence);
+            kept.push(sentence.as_str());
             after_drop = false;
         }
     }
     if kept.is_empty() {
         return None;
     }
+    dropped.extend(trimmed);
     Some(format!("{prefix}{}", kept.join(" ")))
 }
 
@@ -295,6 +485,7 @@ pub fn filter(policy: &Policy, text: &str) -> (String, Vec<String>) {
     let mut dropped = Vec::new();
     // Pass 1: filter content lines.
     let mut lines: Vec<(Kind, Option<String>)> = Vec::new();
+    let mut listed: Vec<bool> = Vec::new();
     for raw in text.split('\n') {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
         let k = kind(line);
@@ -303,6 +494,7 @@ pub fn filter(policy: &Policy, text: &str) -> (String, Vec<String>) {
             _ => Some(line.to_string()),
         };
         lines.push((k, out));
+        listed.push(list_prefix(line) > 0);
     }
     // Pass 2: remove tag blocks and headings that kept no content.
     let has_content = |range: &[(Kind, Option<String>)]| {
@@ -330,7 +522,19 @@ pub fn filter(policy: &Policy, text: &str) -> (String, Vec<String>) {
                 let end = (i + 1..n)
                     .find(|&j| matches!(lines[j].0, Kind::Heading(l) if l <= level))
                     .unwrap_or(n);
-                if !has_content(&lines[i + 1..end]) && lines[i].1.is_some() {
+                // A list that is all gone also takes its heading when only separate
+                // paragraphs follow, such as T3's notes at the end of its text.
+                let mut list = (i + 1..end)
+                    .skip_while(|&j| matches!(lines[j].0, Kind::Blank))
+                    .take_while(|&j| matches!(lines[j].0, Kind::Content))
+                    .peekable();
+                let list_gone = list.peek().is_some_and(|&j| listed[j])
+                    && list.all(|j| lines[j].1.is_none())
+                    && !(i + 1..end).any(|j| {
+                        matches!(lines[j].0, Kind::Heading(_))
+                            || (listed[j] && lines[j].1.is_some())
+                    });
+                if (list_gone || !has_content(&lines[i + 1..end])) && lines[i].1.is_some() {
                     dropped.push(summary(lines[i].1.as_deref().unwrap_or_default()));
                     lines[i].1 = None;
                 }
@@ -410,12 +614,13 @@ mod tests {
     use super::*;
     use crate::t3::group;
 
-    /// T3 Code 0.1.14 nightly's append text, from a captured request.
+    /// What T3 Code 0.1.18 appends for Claude Code with browser access on, built
+    /// by its own code (`node tools/t3-source.mjs fixtures`).
     const T3: &str = include_str!("../tests/fixtures/t3-append.txt");
 
-    /// The same text with the parts T3 adds only in some sessions: the agent
-    /// feedback line, the folder list of a multi-folder project and the device
-    /// section. Put together the way T3 0.1.14 builds the append.
+    /// The same text with the parts T3 adds only in some sessions: automatic agent
+    /// feedback, the folder list of a multi-folder project, the phone widget line
+    /// and the device section.
     const T3_OPTIONAL: &str = include_str!("../tests/fixtures/t3-append-optional.txt");
 
     /// The groups in a typical setup: every T3 feature except previews, HTML
@@ -502,8 +707,7 @@ mod tests {
         "A native type on another provider",
         "Workflow only when asked",
         "mention a thread by its",
-        "Fix small review findings",
-        "Start no replacement",
+        "Give reviewers in separate worktrees",
         "Adding or changing an MCP server",
     ];
     const KEPT: &[&str] = &[
@@ -521,7 +725,6 @@ mod tests {
         "### Background work you wait on",
         "`t3_background_wait`",
         "Do not mark work you leave running",
-        "load one with ToolSearch",
         "### Text the user must read mid-turn",
         "`send_to_user`",
     ];
@@ -533,6 +736,127 @@ mod tests {
         assert_has(&out, KEPT);
         assert!(dropped.iter().any(|d| d == "<pull_request_linking> block"));
         assert!(!out.contains("\n\n\n"));
+    }
+
+    /// The deny list with only the T3 tools of a setup that delegates to other
+    /// providers and manages threads and projects.
+    fn keep_policy() -> Policy {
+        let mut trim = Trim::default();
+        trim.deny("t3");
+        trim.keep("orchestration,html,background-wait,t3_thread_launch,t3_thread_list,t3_thread_read,t3_thread_send,t3_thread_wait,t3_thread_update,t3_thread_group,t3_thread_organize,t3_thread_interrupt,t3_project_create,t3_project_list,t3_project_update,t3_project_delete");
+        let settings = ["Workflow", "ScheduleWakeup", "Artifact*", "Cron*"];
+        Policy::new(settings.map(String::from).to_vec()).with_trim(trim)
+    }
+
+    #[test]
+    fn keep_list_on_real_text() {
+        let (out, _) = filter(&keep_policy(), T3_OPTIONAL);
+        assert_lacks(
+            &out,
+            &[
+                "create_threads",
+                "Workflow",
+                "ScheduleWakeup",
+                "preview_",
+                "## T3 Code browser",
+                "send_to_user",
+                "### Text the user must read",
+                "t3_feedback",
+                "t3_widget",
+                "t3_theme",
+                "t3_environment",
+                "t3_thread_handoff",
+                "t3_mcp_server",
+                "request_secret",
+                "schedule_task",
+                "pull_request",
+                "link_issue",
+                "device_",
+            ],
+        );
+        assert_has(
+            &out,
+            &[
+                "Use `delegate_task` for another provider's model",
+                "Background agent: `delegate_task`, never a background `Agent`.",
+                "Never switch unasked or fall back to native tools or CLIs.",
+                "Never make a child's checkout in the shell or in `task`.",
+                "Don't poll it (`task_status`, `sleep`, watchers, Monitor).",
+                "never `t3_thread_interrupt` on a `childThreadId`",
+                "- `t3_thread_launch` make new top-level threads, only when the user asks",
+                "No `workspaceStrategy`: project root, not your worktree.",
+                "this one too: `t3_thread_organize`.",
+                "### Visuals and preview",
+                "`html_render`",
+                "`t3_background_wait`",
+            ],
+        );
+        assert!(!out.contains("\n\n\n"));
+    }
+
+    /// With everything allowed, only the names denied in Claude Code's own
+    /// settings go, not the rules around them.
+    #[test]
+    fn names_in_lists_go_without_their_rule() {
+        let p = Policy::new(vec![
+            "ScheduleWakeup".into(),
+            "Workflow".into(),
+            "Agent".into(),
+        ]);
+        let one = |text: &str| filter(&p, text).0;
+        assert_eq!(
+            one("Wait (`sleep`, Monitor, ScheduleWakeup)."),
+            "Wait (`sleep`, Monitor)."
+        );
+        assert_eq!(
+            one("No loops, Monitor or ScheduleWakeup."),
+            "No loops, Monitor."
+        );
+        assert_eq!(
+            one("Never use native tools, Workflow or CLIs."),
+            "Never use native tools or CLIs."
+        );
+        assert_eq!(one("Use (Agent, `Bash`)."), "Use (`Bash`).");
+        assert_eq!(
+            one("If asked, Workflow or Monitor runs it."),
+            "If asked, Monitor runs it."
+        );
+        assert_eq!(
+            one("Use Monitor, never a background `Agent`."),
+            "Use Monitor."
+        );
+        // Not items of a list, so the sentence goes.
+        assert_eq!(one("Start Monitor after Workflow ends."), "");
+        assert_eq!(one("Use Bash to read and Workflow to write."), "");
+        assert_eq!(one("Workflow only when asked."), "");
+    }
+
+    #[test]
+    fn later_sentences_stay_only_if_they_stand_alone() {
+        let p = Policy::new(vec!["Workflow".into()]);
+        let one = |text: &str| filter(&p, text).0;
+        assert_eq!(
+            one("- Workflow runs scripts. Slowly. Use Bash for one command."),
+            "- Use Bash for one command."
+        );
+        assert_eq!(one("- Workflow runs scripts. Then Bash cleans it up."), "");
+    }
+
+    #[test]
+    fn wildcards_follow_the_tools_they_match() {
+        let p = keep_policy();
+        assert!(!p.short_denied("t3_thread_*") && !p.short_denied("task_*"));
+        assert!(p.short_denied("preview_*") && p.short_denied("t3_worktree_*"));
+        assert!(p.short_denied("t3_new_tool"));
+    }
+
+    #[test]
+    fn heading_goes_with_its_list() {
+        let p = Policy::new(vec!["Workflow".into()]);
+        let (out, _) = filter(&p, "# A\n\nText.\n\n# B\n\n- Workflow runs.\n\nNote.\n");
+        assert_eq!(out, "# A\n\nText.\n\nNote.\n");
+        let (out, _) = filter(&p, "# B\n\n- Workflow runs.\n- Bash runs.\n\nNote.\n");
+        assert_eq!(out, "# B\n\n- Bash runs.\n\nNote.\n");
     }
 
     #[test]

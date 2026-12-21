@@ -14,7 +14,8 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use t3code_trim::filter::{self, Policy};
-use t3code_trim::{sys, t3};
+use t3code_trim::sys;
+use t3code_trim::t3::{self, Trim};
 
 use crate::mcp;
 
@@ -28,15 +29,17 @@ const SESSION_METHODS: [&str; 4] = [
 pub const T3_SERVER: &str = "t3-code";
 const OPEN_TAG: &str = "<t3_code_instructions>";
 const CLOSE_TAG: &str = "</t3_code_instructions>";
+/// T3's fallback for calling its tools from a terminal when its MCP server is
+/// missing. It goes around the deny list, and the wrapper serves those tools.
+const FALLBACK: &[&str] = &["T3_ACP_MCP_", "acp-mcp-call"];
 
 pub struct Rewriter {
     /// For T3's instructions: the deny list plus Claude Code's tool names, which
     /// T3 mentions but Antigravity doesn't have.
     prose: Policy,
-    /// For the T3 MCP server's tools.
-    tools: Policy,
-    /// Passed to the MCP filter.
-    deny: Vec<String>,
+    /// For the T3 MCP server's tools: the deny and keep lists, with `tool_search`
+    /// and `tool_call` settled.
+    tools: Trim,
     /// T3's server is already in the profile's mcp_config.json (agent mode), so
     /// the one passed over ACP goes.
     pub t3_server_in_profile: bool,
@@ -44,28 +47,24 @@ pub struct Rewriter {
 }
 
 impl Rewriter {
-    pub fn new(deny: Vec<String>) -> Self {
-        let mut deny = deny;
-        if t3::allowed_deferred(&Policy::new(deny.clone())).is_empty() {
-            // Nothing left to search for or call through the proxy.
-            deny.push(format!("{}tool_search", t3::PREFIX));
-            deny.push(format!("{}tool_call", t3::PREFIX));
-        }
-        let mut prose = deny.clone();
-        prose.extend(filter::CLAUDE_TOOLS.iter().map(|t| t.to_string()));
+    pub fn new(trim: Trim) -> Self {
+        let mut tools = trim;
+        let markers: &[&'static str] = if tools.is_empty() { &[] } else { FALLBACK };
+        tools.settle_proxies();
+        let claude_tools = filter::CLAUDE_TOOLS.iter().map(|t| t.to_string());
         Rewriter {
-            prose: Policy::new(prose),
-            tools: Policy::new(deny.clone()),
-            deny,
+            prose: Policy::new(claude_tools.collect())
+                .with_trim(tools.clone())
+                .with_markers(markers),
+            tools,
             t3_server_in_profile: false,
             log: None,
         }
     }
 
-    /// Deny patterns for the MCP filter: the deny list, plus `tool_search` and
-    /// `tool_call` when no deferred tool is left to reach through them.
-    pub fn mcp_deny(&self) -> &[String] {
-        &self.deny
+    /// The lists for the MCP filter.
+    pub fn mcp_trim(&self) -> &Trim {
+        &self.tools
     }
 
     /// Every tool T3's ACP server declares directly is denied.
@@ -201,10 +200,14 @@ impl Rewriter {
             );
             s["command"] = Value::from(me.to_string_lossy());
             s["args"] = Value::Array(args);
-            let deny = serde_json::json!({ "name": mcp::DENY_ENV, "value": self.deny.join(",") });
+            let lists = [
+                (mcp::DENY_ENV, &self.tools.deny),
+                (mcp::KEEP_ENV, &self.tools.keep),
+            ]
+            .map(|(name, list)| serde_json::json!({ "name": name, "value": list.join(",") }));
             match s.get_mut("env").and_then(Value::as_array_mut) {
-                Some(env) => env.push(deny),
-                None => s["env"] = Value::Array(vec![deny]),
+                Some(env) => env.extend(lists),
+                None => s["env"] = Value::Array(lists.to_vec()),
             }
             removed.push("t3-code tools filtered".into());
             true
@@ -218,8 +221,8 @@ mod tests {
     use serde_json::json;
 
     /// T3's `<t3_code_instructions>` for an Antigravity thread in default mode,
-    /// with T3 tools and deferred tool exposure, built from T3's
-    /// orchestrationInstructions.ts (main, 2026-12-06).
+    /// with T3 tools, browser access and deferred tool exposure, built by T3
+    /// 0.1.18's own code (`node tools/t3-source.mjs fixtures`).
     const INSTRUCTIONS: &str = include_str!("../../../tests/fixtures/t3-acp-instructions.txt");
     /// T3's `_meta.antigravity.systemPrompt.append`.
     const APPEND: &str = include_str!("../../../tests/fixtures/t3-acp-append.txt");
@@ -228,9 +231,14 @@ mod tests {
     const USER_DENY: &str = "orchestration,threads,projects,theme,environment,worktrees,devices,schedule,secrets,pull-requests,issues,ci,attachments,pending,feedback";
 
     fn rewriter(list: &str) -> Rewriter {
-        let mut deny = Vec::new();
-        t3::expand_deny(list, &mut deny);
-        Rewriter::new(deny)
+        rewriter_keeping(list, "")
+    }
+
+    fn rewriter_keeping(deny: &str, keep: &str) -> Rewriter {
+        let mut trim = Trim::default();
+        trim.deny(deny);
+        trim.keep(keep);
+        Rewriter::new(trim)
     }
 
     fn assert_has(out: &str, items: &[&str]) {
@@ -284,19 +292,68 @@ mod tests {
         assert!(!out.contains("\n\n\n"));
     }
 
-    /// The wrapper never writes instructions: every sentence it sends is T3's,
-    /// and agent mode changes nothing in the text.
+    /// Only delegation and reading or continuing a thread, everything else off.
+    const DELEGATES: &str = "orchestration,t3_thread_read,t3_thread_send";
+
+    #[test]
+    fn keep_list_leaves_only_its_rules() {
+        let out = rewriter_keeping("t3", DELEGATES).instructions(INSTRUCTIONS, &mut Vec::new());
+        assert_lacks(
+            &out,
+            &[
+                "preview_",
+                "## T3 Code browser",
+                "### Visuals and preview",
+                "html_",
+                "Claude `Agent`",
+                "Workflow",
+                "ScheduleWakeup",
+                "Monitor",
+                "t3_thread_launch",
+                "t3_thread_interrupt",
+                "t3_thread_organize",
+                "pull requests",
+                "ACP fallback",
+                "acp-mcp-call",
+            ],
+        );
+        assert_has(
+            &out,
+            &[
+                "- Use `delegate_task` for another provider's model (native types too),",
+                "Background agent: `delegate_task`.",
+                "Never switch unasked or fall back to native tools or CLIs.",
+                "Never make a child's checkout in the shell or in `task`.",
+                "continue the delegate's thread with `t3_thread_send`",
+                "Don't poll it (`task_status`, `sleep`, watchers).",
+                "Stop a delegate run you replace or no longer need with `task_cancel`.",
+                "`t3_thread_read` it before you answer about it.",
+                "optional tools like `t3_thread_*`, etc.), call `tool_search` to get its schema",
+            ],
+        );
+        assert!(!out.contains("\n\n\n"));
+    }
+
+    fn word_list(text: &str) -> Vec<&str> {
+        text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .filter(|w| !w.is_empty())
+            .collect()
+    }
+
+    /// The wrapper never writes instructions: what it sends is T3's words, in
+    /// T3's order, and agent mode changes nothing in the text.
     #[test]
     fn instructions_are_only_removed_from() {
-        let mut r = rewriter(USER_DENY);
-        let out = r.instructions(INSTRUCTIONS, &mut Vec::new());
-        for line in out.lines() {
-            for sentence in line.split(". ") {
-                assert!(INSTRUCTIONS.contains(sentence), "not T3's text: {sentence}");
+        for (deny, keep) in [(USER_DENY, ""), ("t3", DELEGATES)] {
+            let mut r = rewriter_keeping(deny, keep);
+            let out = r.instructions(INSTRUCTIONS, &mut Vec::new());
+            let mut original = word_list(INSTRUCTIONS).into_iter();
+            for word in word_list(&out) {
+                assert!(original.any(|w| w == word), "not T3's text: {word}");
             }
+            r.t3_server_in_profile = true;
+            assert_eq!(r.instructions(INSTRUCTIONS, &mut Vec::new()), out);
         }
-        r.t3_server_in_profile = true;
-        assert_eq!(r.instructions(INSTRUCTIONS, &mut Vec::new()), out);
     }
 
     #[test]
@@ -358,6 +415,12 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("mcp__t3-code__t3_thread_*"));
+        // html and preview tools are allowed, so the proxies to reach them stay.
+        assert_eq!(t3["env"][2]["name"], mcp::KEEP_ENV);
+        assert!(t3["env"][2]["value"]
+            .as_str()
+            .unwrap()
+            .contains("mcp__t3-code__tool_call"));
         // Pull requests and issues are denied, so nothing of the append is left.
         assert!(msg
             .pointer("/params/_meta/antigravity/systemPrompt")

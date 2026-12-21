@@ -8,14 +8,14 @@ use std::env;
 use std::path::PathBuf;
 
 use serde_json::Value;
-use t3code_trim::{filter, t3};
+use t3code_trim::t3::Trim;
 
 use crate::{ENV, NAME};
 
 #[derive(Default)]
 pub struct Config {
-    /// Deny patterns, expanded from groups and tool names.
-    pub deny: Vec<String>,
+    /// The deny and keep lists, expanded from groups and tool names.
+    pub trim: Trim,
     /// The real agy. None: agy on PATH, else T3 Code's managed runtime, the
     /// order T3 Code itself uses.
     pub target: Option<PathBuf>,
@@ -67,12 +67,15 @@ fn from_json(json: &Value, var: impl Fn(&str) -> Option<String>) -> Config {
         }
     };
     let flag = |key: &str, default: bool| json.get(key).and_then(Value::as_bool).unwrap_or(default);
-    let mut deny = Vec::new();
+    let mut trim = Trim::default();
     for item in list("deny").into_iter().chain(var("DENY")) {
-        t3::expand_deny(&item, &mut deny);
+        trim.deny(&item);
+    }
+    for item in list("keep").into_iter().chain(var("KEEP")) {
+        trim.keep(&item);
     }
     Config {
-        deny: filter::dedup(deny),
+        trim,
         target: var("TARGET")
             .or_else(|| string("target"))
             .map(PathBuf::from),
@@ -94,11 +97,16 @@ mod tests {
         let json = serde_json::json!({
             "agent": "antigravity",
             "deny": "ci,link_issue",
+            "keep": ["ci_logs"],
             "acpArgs": ["--x", "1"],
         });
         let c = from_json(&json, |_| None);
         assert_eq!(c.agent.as_deref(), Some("antigravity"));
-        assert_eq!(c.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]);
+        assert_eq!(
+            c.trim.deny,
+            ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]
+        );
+        assert_eq!(c.trim.keep, ["mcp__t3-code__ci_logs"]);
         assert_eq!(c.acp_args, ["--x", "1"]);
         assert!(c.link_agents && c.t3_mcp_in_agent && !c.disable);
         assert!(c.target.is_none() && c.log.is_none());
@@ -110,11 +118,13 @@ mod tests {
         let c = from_json(&json, |name| match name {
             "AGENT" => Some("b".into()),
             "DENY" => Some("ci,issues".into()),
+            "KEEP" => Some("read_issue".into()),
             "DISABLE" => Some("0".into()),
             _ => None,
         });
         assert_eq!(c.agent.as_deref(), Some("b"));
-        assert_eq!(c.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__*issue*"]);
+        assert_eq!(c.trim.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__*issue*"]);
+        assert_eq!(c.trim.keep, ["mcp__t3-code__read_issue"]);
         assert!(!c.disable);
     }
 }
