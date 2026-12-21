@@ -44,12 +44,12 @@ Captured with the prompt `Reply with just the word: ok`, with T3 Code 0.1.14 and
 Everything from T3 is denied except a keep list. For Claude Code:
 
 ```
---trim-deny mcp__windows,t3 --trim-keep delegate_task,orchestrator_capabilities,task_status,task_cancel,t3_thread_launch,t3_thread_list,t3_thread_read,t3_thread_send,t3_thread_wait,t3_thread_update,t3_thread_group,t3_thread_organize,t3_thread_interrupt,t3_project_create,t3_project_list,t3_project_update,t3_project_delete,t3_background_wait,html_preview,html_render
+--trim-deny t3 --trim-keep delegate_task,orchestrator_capabilities,task_status,task_cancel,t3_thread_launch,t3_thread_list,t3_thread_read,t3_thread_send,t3_thread_wait,t3_thread_update,t3_thread_group,t3_thread_organize,t3_thread_interrupt,t3_project_create,t3_project_list,t3_project_update,t3_project_delete,t3_background_wait,html_preview,html_render
 ```
 
 For Antigravity: `"deny": "t3"`, `"keep": "orchestration,t3_thread_read,t3_thread_send"`.
 
-The Claude list is what orchestrating a large set of threads actually used, taken from the session logs: starting threads and delegates, following and steering them, grouping and archiving them, and a chart at the end. Antigravity only delegates, reads threads and answers them. Of T3's 103 tools, Claude Code keeps 20 and Antigravity 6. (`mcp__windows` isn't T3's; it's a user MCP server that Claude Code shouldn't get.)
+The Claude list is what orchestrating a large set of threads actually used, taken from the session logs: starting threads and delegates, following and steering them, grouping and archiving them, and a chart at the end. Antigravity only delegates, reads threads and answers them. Of T3's 103 tools, Claude Code keeps 20 and Antigravity 6.
 
 | Group | Tools | Claude Code | Antigravity |
 | --- | --- | --- | --- |

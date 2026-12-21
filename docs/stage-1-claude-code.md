@@ -55,7 +55,8 @@ The parts of `settings.json` that trim:
     { "serverName": "claude.ai Claude Docs" },
     { "serverName": "claude.ai Notion" },
     { "serverName": "claude.ai TickTick" },
-    { "serverName": "windows" }
+    { "serverName": "windows" },
+    { "serverName": "user-browser" }
   ],
   "enabledPlugins": { "plugin-authoring@builtin": false },
   "syncClaudeAiPlugins": false,
@@ -74,7 +75,7 @@ The other keys in the file (`model`, `theme`, permission mode, thinking summarie
 | Setting | Removes | Seen | Why |
 | --- | --- | --- | --- |
 | `permissions.deny` | The tools and subagent types in [Denied](#denied) | Yes, except the ones that don't appear in print mode | See each tool's reason. |
-| `disableArtifact` | `Artifact` (about 9,600 tokens), `ArtifactComments`, `ArtifactData`, the `Scratchpad directory` line in the environment message (about 210 tokens), and the paragraph on editing published artifacts in `# Context management` (about 240 tokens) | Yes | Artifacts aren't used. |
+| `disableArtifact` | The built-in `claude-artifacts` MCP server (42 tools in 2.1.353). In 2.1.334, `Artifact` (about 9,600 tokens), `ArtifactComments`, `ArtifactData`, the `Scratchpad directory` line in the environment message (about 210 tokens), and the paragraph on editing published artifacts in `# Context management` (about 240 tokens) | Yes | Artifacts aren't used. |
 | `disableBundledSkills` | 16 of the 17 bundled skills in the skills list, about 2,100 tokens together | Yes, in a run with only this setting | Only your own skills are wanted. `~/.claude/skills` links to `~/.agents/skills`, which Antigravity shares. |
 | `enabledPlugins`: `plugin-authoring@builtin: false` | The `plugin-authoring` skill | Yes | Plugins aren't written here. |
 | `autoMemoryEnabled: false` | The `# Memory` section, about 630 tokens | Yes | Automatic memory isn't used. |
@@ -82,6 +83,7 @@ The other keys in the file (`model`, `theme`, permission mode, thinking summarie
 | `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` | The `PowerShell` tool on Windows | No; not in a print-mode capture | Bash (Git Bash) is the shell. Two shell tools mean two sets of instructions and a choice the model doesn't need. Also denied, in case the variable stops working. |
 | `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1` | The built-in commit and pull request instructions and the git status snapshot | No; vanilla had none of these either, even in a git repository | The built-in git workflow isn't wanted. |
 | `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `deniedMcpServers`, `mcp__claude_ai_*` denies | The claude.ai connectors (Notion, TickTick, Claude Docs) | No; no connector appeared in print mode | Not used in Claude Code. Three settings block the same servers in case one stops working. |
+| `deniedMcpServers`: `windows`, `user-browser` | Two user MCP servers, about 48 tools: control of the Windows desktop, and of the user's own browser | Yes | Only needed now and then. Their entries stay in `~/.claude.json`, but Claude Code doesn't start them, so neither the prompt nor the tool list mentions them. To use one, delete its line from `deniedMcpServers` and start a new session. |
 | `syncClaudeAiPlugins`, `syncClaudeAiSkills: false` | Plugins and skills synced from the claude.ai account | No | Only local ones are wanted. |
 | `attribution` empty | The co-author trailer and the "Generated with Claude Code" line | Output, not prompt | Preference. |
 
@@ -197,6 +199,7 @@ Present in 2.1.353 and not yet decided:
 | Item | What it's for |
 | --- | --- |
 | Subagent type `web-fetch` | Fetches pages for a session that has no `WebFetch` tool of its own. Seen only in interactive sessions. |
+| `advisor` | Lets the model ask a second model for advice. In both captures, and `--disallowedTools advisor` doesn't remove it. |
 | `DeferredToolPlaceholder` | About 50 tokens, in both captures. No setting found for it. |
 | The paragraph on `/code-review ultra` in `# Session-specific guidance` | About 165 tokens. Anthropic switches it on from its servers. `Skill(code-review)` denies, `skillOverrides`, `disableRemoteControl` and `disableClaudeAiConnectors` don't remove it. |
 

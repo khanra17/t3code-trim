@@ -97,6 +97,7 @@ Every name below is copied from the CLI captures. The desktop adds the items mar
 | `conversation_transcript` | Where the transcript files are; finding subagents in them; conversation links | 124 | 124 | Gone |
 | `slash_commands` | When to suggest `/goal`, `/compact`, `/schedule`, `/browser`, `/plan`, `/grill-me`, `/teamwork`, `/learn`, `/boost` | 382 | 382 | Gone |
 | `cli_overrides` | No `sidecar://` links; no references to the desktop UI | | 122 | Gone |
+| `work_efficiently` | New in the built-in agent by 1.6.1 | | 141 | Gone |
 | `featured_plugins` | Plugin marketplace suggestions | 1,233 | | Gone |
 
 ### Lists inside the sections
@@ -198,6 +199,7 @@ Invoking `antigravity` runs a copy of this agent: the same body and tools, plus 
 In `~/.gemini/config/mcp_config.json`:
 
 - **`playwriter` is deleted, and the `playwriter` skill is kept.** Both are the same npm package driving the same Chrome. The MCP server costs about 370 tokens in every request (its three tools and its `mcp_servers` entry), and the model reads its 14,000-token manual once per conversation before first use. The skill runs `npx playwriter` through `run_command`, costs nothing until you type `/playwriter`, and works in other harnesses.
+- **`user-browser` and `windows` are enabled**: control of the user's own browser and of the Windows desktop. The agent sees their tool names under `Lazy:` and reads a schema only when it uses one. Claude Code has the same two entries, switched off ([stage 1](stage-1-claude-code.md#what-each-setting-removes)).
 - **`notion` and `ticktick` are `disabled: true`**, with some of their tools in `disabledTools` too. Disabled servers can still show up by name, without tools: the built-in agent's desktop prompt listed both, and the 1.5.25 CLI prompt lists `# ticktick` under `mcp_servers` for both agents. Deleting an entry would remove the line. The desktop also connected to both at startup; that wasn't looked into.
 
 ## Where each setting applies
