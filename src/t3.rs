@@ -3,6 +3,8 @@
 
 use crate::filter::{self, glob, Policy};
 
+/// T3's MCP server.
+pub const SERVER: &str = "t3-code";
 /// Prefix of T3's tools as Claude Code names them; deny patterns use it.
 pub const PREFIX: &str = "mcp__t3-code__";
 
@@ -155,12 +157,11 @@ pub const PROXIES: &[&str] = &["tool_search", "tool_call"];
 /// one, `task_cancel` included, only through PROXIES.
 const ACP_DIRECT: &[&str] = &["orchestrator_capabilities", "delegate_task", "task_status"];
 
-/// Tool groups accepted by `--trim-deny` and `--trim-keep`, as patterns. Each
-/// group is a feature that is turned off as a whole, with everything that is only
-/// useful together with it. Some smaller groups are therefore part of a larger
-/// one: `ci` (a pull request's checks) of `pull-requests`; `workflows`,
-/// `attachments` (files for a thread) and `pending` (questions waiting in a
-/// thread) of `threads`; `mcp-servers` of `environment`.
+/// Tool groups accepted by `--trim-deny` and `--trim-keep`, as patterns. A group
+/// is a feature that is turned off as a whole, and every tool is in exactly one:
+/// the feature it is used for, which isn't always the T3 toolkit it ships in. So
+/// a pull request's checks are in `pull-requests`, and the files sent to a thread
+/// and the questions waiting in one are in `threads`.
 pub const GROUPS: &[(&str, &[&str])] = &[
     (
         "orchestration",
@@ -177,31 +178,39 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "mcp__t3-code__create_threads",
             "mcp__t3-code__t3_queue",
             "mcp__t3-code__t3_submit_output",
-            "mcp__t3-code__t3_workflow*",
-            "mcp__t3-code__t3_attachment_*",
             "mcp__t3-code__t3_pending_request",
+            "mcp__t3-code__t3_attachment_*",
         ],
     ),
-    ("workflows", &["mcp__t3-code__t3_workflow*"]),
     ("projects", &["mcp__t3-code__t3_project_*"]),
-    ("theme", &["mcp__t3-code__t3_theme_*"]),
-    (
-        "environment",
-        &[
-            "mcp__t3-code__t3_environment_*",
-            "mcp__t3-code__t3_mcp_server*",
-        ],
-    ),
-    ("mcp-servers", &["mcp__t3-code__t3_mcp_server*"]),
     ("worktrees", &["mcp__t3-code__t3_worktree_*"]),
-    ("devices", &["mcp__t3-code__device_*"]),
-    ("schedule", &["mcp__t3-code__*schedule*"]),
-    ("secrets", &["mcp__t3-code__request_secret"]),
+    ("workflows", &["mcp__t3-code__t3_workflow*"]),
     (
         "pull-requests",
         &["mcp__t3-code__*pull_request*", "mcp__t3-code__ci_*"],
     ),
     ("issues", &["mcp__t3-code__*issue*"]),
+    (
+        "preview",
+        &["mcp__t3-code__preview_*", "mcp__t3-code__t3_preview_*"],
+    ),
+    ("devices", &["mcp__t3-code__device_*"]),
+    ("html", &["mcp__t3-code__html_*"]),
+    ("send-to-user", &["mcp__t3-code__send_to_user"]),
+    ("background-wait", &["mcp__t3-code__t3_background_wait"]),
+    ("schedule", &["mcp__t3-code__*schedule*"]),
+    ("secrets", &["mcp__t3-code__request_secret"]),
+    ("environment", &["mcp__t3-code__t3_environment_*"]),
+    ("mcp-servers", &["mcp__t3-code__t3_mcp_server*"]),
+    ("theme", &["mcp__t3-code__t3_theme_*"]),
+    ("widgets", &["mcp__t3-code__t3_widget_*"]),
+    ("feedback", &["mcp__t3-code__t3_feedback"]),
+    ("t3", &["mcp__t3-code__*"]),
+];
+
+/// Groups of earlier versions that are part of another one now. Lists that name
+/// them keep working; nothing else mentions them.
+const OLD_GROUPS: &[(&str, &[&str])] = &[
     ("ci", &["mcp__t3-code__ci_*"]),
     (
         "attachments",
@@ -211,21 +220,12 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("pending", &["mcp__t3-code__t3_pending_request"]),
-    (
-        "preview",
-        &["mcp__t3-code__preview_*", "mcp__t3-code__t3_preview_*"],
-    ),
-    ("html", &["mcp__t3-code__html_*"]),
-    ("background-wait", &["mcp__t3-code__t3_background_wait"]),
-    ("send-to-user", &["mcp__t3-code__send_to_user"]),
-    ("feedback", &["mcp__t3-code__t3_feedback"]),
-    ("widgets", &["mcp__t3-code__t3_widget_*"]),
-    ("t3", &["mcp__t3-code__*"]),
 ];
 
 pub fn group(name: &str) -> Option<&'static [&'static str]> {
     GROUPS
         .iter()
+        .chain(OLD_GROUPS)
         .find(|(n, _)| *n == name)
         .map(|(_, patterns)| *patterns)
 }
@@ -309,6 +309,21 @@ impl Trim {
         filter::dedup(out)
     }
 
+    /// The user's own MCP servers that the deny list names as a whole, as
+    /// `mcp__<server>` or `mcp__<server>__*`. Denying a server's tools hides only
+    /// those; its instructions would still reach the model, so the wrappers turn
+    /// the server itself off.
+    pub fn denied_servers(&self) -> Vec<String> {
+        self.deny
+            .iter()
+            .filter_map(|p| p.strip_prefix("mcp__"))
+            .map(|p| p.strip_suffix("__*").unwrap_or(p))
+            .filter(|name| !name.is_empty() && !name.contains("__") && !name.contains('*'))
+            .filter(|name| *name != SERVER)
+            .map(String::from)
+            .collect()
+    }
+
     fn covers_kept(&self, pattern: &str) -> bool {
         self.keep.iter().any(|k| {
             glob(pattern, k)
@@ -358,50 +373,55 @@ mod tests {
             .any(|p| glob(p, &format!("{PREFIX}{tool}")))
     }
 
-    /// Catches a T3 update whose new tools no group removes.
+    /// Catches a T3 update whose new tools no group removes, and overlaps.
     #[test]
-    fn every_t3_tool_is_in_a_group() {
+    fn every_t3_tool_is_in_exactly_one_group() {
         for tool in TOOLS {
-            let grouped = GROUPS
+            let groups: Vec<&str> = GROUPS
                 .iter()
-                .filter(|(g, _)| *g != "t3")
-                .any(|(g, _)| covers(g, tool));
-            assert!(grouped, "{tool} is in no group");
+                .map(|(g, _)| *g)
+                .filter(|g| *g != "t3" && covers(g, tool))
+                .collect();
+            assert_eq!(groups.len(), 1, "{tool} is in {groups:?}");
         }
     }
 
     #[test]
-    fn new_tools_are_in_their_toolkit_groups() {
-        assert!(covers("environment", "t3_mcp_server_update"));
-        assert!(covers("environment", "t3_mcp_servers_read"));
-        assert!(covers("threads", "t3_submit_output"));
-        assert!(covers("threads", "t3_workflow"));
-        assert!(covers("threads", "t3_workflow_stop"));
-        assert!(covers("attachments", "t3_thread_send_attachments"));
-        assert!(covers("workflows", "t3_workflow_stop"));
-        assert!(covers("threads", "t3_thread_group"));
-        assert!(covers("threads", "t3_thread_force_stop"));
-        assert!(covers("widgets", "t3_widget_set"));
-        assert!(covers("feedback", "t3_feedback"));
-        assert!(covers("mcp-servers", "t3_mcp_servers_read"));
-        assert!(!covers("mcp-servers", "t3_environment_read"));
-        assert!(!covers("attachments", "t3_thread_send"));
-    }
-
-    /// Denying a feature takes along what is only useful with it.
-    #[test]
-    fn smaller_groups_are_part_of_their_feature() {
-        for (feature, part) in [
-            ("pull-requests", "ci"),
-            ("threads", "workflows"),
-            ("threads", "attachments"),
-            ("threads", "pending"),
-            ("environment", "mcp-servers"),
+    fn tools_are_in_the_group_of_their_feature() {
+        for (g, tool) in [
+            ("pull-requests", "ci_logs"),
+            ("pull-requests", "watch_pull_request"),
+            ("threads", "t3_submit_output"),
+            ("threads", "t3_thread_send_attachments"),
+            ("threads", "t3_attachment_prepare_upload"),
+            ("threads", "t3_pending_request"),
+            ("workflows", "t3_workflow_stop"),
+            ("mcp-servers", "t3_mcp_servers_read"),
+            ("environment", "t3_environment_read"),
+            ("widgets", "t3_widget_set"),
         ] {
-            for tool in TOOLS.iter().filter(|t| covers(part, t)) {
-                assert!(covers(feature, tool), "{tool} is in {part}, not {feature}");
-            }
+            assert!(covers(g, tool), "{tool} is not in {g}");
         }
+    }
+
+    #[test]
+    fn old_group_names_still_work() {
+        for (old, tool) in [
+            ("ci", "ci_rerun"),
+            ("attachments", "t3_thread_send_attachments"),
+            ("pending", "t3_pending_request"),
+        ] {
+            assert!(covers(old, tool), "{old}");
+        }
+    }
+
+    #[test]
+    fn whole_servers_are_told_from_their_tools() {
+        let t = trim(
+            "t3,mcp__windows,mcp__user-browser__*,mcp__notion__search,mcp__*,Agent",
+            "",
+        );
+        assert_eq!(t.denied_servers(), ["windows", "user-browser"]);
     }
 
     /// A whole group can go except a few of its tools, without naming the rest.
@@ -430,11 +450,11 @@ mod tests {
     #[test]
     fn deny_list_expands_groups_tools_and_patterns() {
         let mut out = Vec::new();
-        expand_list("ci, link_issue,Agent mcp__x__*", &mut out);
+        expand_list("devices, link_issue,Agent mcp__x__*", &mut out);
         assert_eq!(
             out,
             [
-                "mcp__t3-code__ci_*",
+                "mcp__t3-code__device_*",
                 "mcp__t3-code__link_issue",
                 "Agent",
                 "mcp__x__*"
@@ -454,7 +474,7 @@ mod tests {
     fn disallowed_rules_match_the_list() {
         for (deny, keep) in [
             ("t3", "delegate_task,t3_thread_read,html,t3_project_list"),
-            ("threads,ci", "t3_thread_launch"),
+            ("threads,pull-requests", "t3_thread_launch,ci_logs"),
             ("t3", "threads"),
             ("threads,projects,Agent", ""),
             ("t3", ""),

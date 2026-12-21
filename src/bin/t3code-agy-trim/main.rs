@@ -63,15 +63,17 @@ fn main() {
         if let Some(agent) = config.agent.as_ref().filter(|_| !has_agent_flag(&args)) {
             args.push("--agent".into());
             args.push(agent.into());
-            // Custom agents ignore MCP servers passed over ACP, so T3's server goes
-            // in the profile's mcp_config.json instead. Only inside T3, which sets
-            // the variables the bridge needs.
-            if config.t3_mcp_in_agent && env::var_os("T3_ACP_MCP_NODE").is_some() {
-                if let Some(dir) = &gemini_dir {
-                    r.t3_server_in_profile = profile::write_mcp_config(dir);
-                }
-            }
             agent_mode = true;
+        }
+        // Custom agents ignore MCP servers passed over ACP, so T3's server goes in
+        // the profile's mcp_config.json instead. Only inside T3, which sets the
+        // variables the bridge needs. That file is also where your own servers are
+        // turned off.
+        let bridge =
+            agent_mode && config.t3_mcp_in_agent && env::var_os("T3_ACP_MCP_NODE").is_some();
+        let denied = config.trim.denied_servers();
+        if let Some(dir) = gemini_dir.as_ref().filter(|_| bridge || !denied.is_empty()) {
+            r.t3_server_in_profile = profile::write_mcp_config(dir, bridge, &denied) && bridge;
         }
         if agent_mode || !config.trim.is_empty() {
             r.log = config.log.clone();
@@ -160,7 +162,8 @@ fn print_help() {
 
 Set this agy as T3 Code's Antigravity binary path. Options, as keys in {NAME}.json
 next to it or {ENV}* variables:
-  deny           DENY       groups, T3 tool names or deny patterns to remove
+  deny           DENY       groups, T3 tool names or deny patterns to remove, and MCP
+                            servers to turn off, as mcp__<server>
   keep           KEEP       groups or T3 tool names to keep although the deny list covers them
   target         TARGET     the real agy (default: agy on PATH, else T3 Code's managed runtime)
   log            LOG        append what each rewrite removed to this file

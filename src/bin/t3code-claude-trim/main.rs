@@ -21,7 +21,9 @@
 //! - `--disallowedTools` arguments the caller already passes;
 //! - the `deny` option, minus the `keep` option. Its tools are also passed on as
 //!   `--disallowedTools`, so the tools themselves are removed too. Groups: see
-//!   t3::GROUPS.
+//!   t3::GROUPS. An MCP server of the user's that it names as a whole goes into
+//!   `deniedMcpServers` in the `--settings` argument, so Claude Code doesn't start
+//!   it.
 //!
 //! Options are launch arguments, consumed here and never passed to Claude Code,
 //! or T3CODE_CLAUDE_TRIM_* variables (see print_help). t3code-agy-trim takes the
@@ -79,6 +81,7 @@ fn main() {
         let mut flag = OsString::from("--disallowedTools=");
         flag.push(opts.trim.disallowed().join(","));
         args.insert(0, flag);
+        deny_servers(&mut args, &opts.trim.denied_servers());
     }
 
     let target = opts.target.unwrap_or_else(default_target);
@@ -192,6 +195,55 @@ fn disallowed_args(args: &[OsString]) -> Vec<String> {
     out
 }
 
+/// Adds `servers` to `deniedMcpServers` in the `--settings` argument, which Claude
+/// Code merges with the user's own list. It takes only one `--settings`, so T3's,
+/// as JSON or a file, is extended. One that can't be read stays as it is; the
+/// servers' tools are still denied then.
+fn deny_servers(args: &mut Vec<OsString>, servers: &[String]) {
+    if servers.is_empty() {
+        return;
+    }
+    let inline = args
+        .iter()
+        .position(|a| a.to_string_lossy().starts_with("--settings="));
+    let separate = args.iter().position(|a| a == "--settings");
+    let current = match (inline, separate) {
+        (Some(i), _) => args[i].to_string_lossy()["--settings=".len()..].to_string(),
+        (_, Some(i)) if i + 1 < args.len() => args[i + 1].to_string_lossy().into_owned(),
+        (_, Some(_)) => return,
+        _ => "{}".into(),
+    };
+    let Some(settings) = with_denied_servers(&current, servers) else {
+        return;
+    };
+    match (inline, separate) {
+        (Some(i), _) => args[i] = format!("--settings={settings}").into(),
+        (_, Some(i)) => args[i + 1] = settings.into(),
+        _ => args.insert(0, format!("--settings={settings}").into()),
+    }
+}
+
+/// `settings` is what `--settings` takes: a JSON object or the path to one.
+fn with_denied_servers(settings: &str, servers: &[String]) -> Option<String> {
+    let mut json: serde_json::Value = if settings.trim_start().starts_with('{') {
+        serde_json::from_str(settings).ok()?
+    } else {
+        serde_json::from_str(&fs::read_to_string(settings).ok()?).ok()?
+    };
+    let list = json
+        .as_object_mut()?
+        .entry("deniedMcpServers")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()?;
+    for name in servers {
+        let entry = serde_json::json!({ "serverName": name });
+        if !list.contains(&entry) {
+            list.push(entry);
+        }
+    }
+    serde_json::to_string(&json).ok()
+}
+
 fn split_list(v: &str) -> Vec<String> {
     v.split([',', ' '])
         .map(str::trim)
@@ -219,7 +271,8 @@ fn print_help() {
 
 Set it as T3 Code's Claude binary path. Options, as launch arguments (all other
 arguments go to Claude Code) or {ENV}* variables:
-  --trim-deny <list>     DENY       groups, T3 tool names or deny patterns to remove
+  --trim-deny <list>     DENY       groups, T3 tool names or deny patterns to remove,
+                                    and MCP servers to turn off, as mcp__<server>
   --trim-keep <list>     KEEP       groups or T3 tool names to keep although the deny list covers them
   --trim-target <path>   TARGET     the real Claude Code (default: ~/.local/bin/claude)
   --trim-log <file>      LOG        append what each rewrite removed to this file
@@ -395,8 +448,8 @@ mod tests {
         let o = parse_strs(
             &[
                 "--trim-deny",
-                "ci,link_issue",
-                "--trim-keep=ci_logs",
+                "devices,link_issue",
+                "--trim-keep=device_list",
                 "--model",
                 "x",
                 "--trim-log=/l",
@@ -408,9 +461,9 @@ mod tests {
         );
         assert_eq!(
             o.trim.deny,
-            ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]
+            ["mcp__t3-code__device_*", "mcp__t3-code__link_issue"]
         );
-        assert_eq!(o.trim.keep, ["mcp__t3-code__ci_logs"]);
+        assert_eq!(o.trim.keep, ["mcp__t3-code__device_list"]);
         assert_eq!(o.log, Some(PathBuf::from("/l")));
         assert_eq!(o.target, Some(PathBuf::from("/c")));
         assert_eq!(o.passthrough, ["--model", "x", "--disallowedTools=Agent"]);
@@ -422,14 +475,17 @@ mod tests {
         let o = parse_strs(
             &["--trim-deny=issues", "--trim-target", "/arg"],
             |name| match name {
-                "DENY" => Some("ci".into()),
+                "DENY" => Some("devices".into()),
                 "KEEP" => Some("ci_logs".into()),
                 "TARGET" => Some("/var".into()),
                 "DISABLE" => Some("1".into()),
                 _ => None,
             },
         );
-        assert_eq!(o.trim.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__*issue*"]);
+        assert_eq!(
+            o.trim.deny,
+            ["mcp__t3-code__device_*", "mcp__t3-code__*issue*"]
+        );
         assert_eq!(o.trim.keep, ["mcp__t3-code__ci_logs"]);
         assert_eq!(o.target, Some(PathBuf::from("/arg")));
         assert!(o.disable);
@@ -447,6 +503,42 @@ mod tests {
         .map(OsString::from)
         .to_vec();
         assert_eq!(disallowed_args(&args), ["A", "B", "C", "D"]);
+    }
+
+    #[test]
+    fn denied_servers_join_the_settings() {
+        let servers = ["windows".to_string(), "user-browser".to_string()];
+        let run = |args: &[&str]| -> Vec<String> {
+            let mut args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            deny_servers(&mut args, &servers);
+            args.iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let json = |s: &str| -> serde_json::Value { serde_json::from_str(s).unwrap() };
+        let names = serde_json::json!([
+            { "serverName": "windows" }, { "serverName": "user-browser" }
+        ]);
+
+        // As T3 passes it.
+        let out = run(&["--settings", r#"{"fastMode":false}"#, "-p"]);
+        assert_eq!((out[0].as_str(), out[2].as_str()), ("--settings", "-p"));
+        assert_eq!(json(&out[1])["fastMode"], false);
+        assert_eq!(json(&out[1])["deniedMcpServers"], names);
+
+        // One that is there already isn't repeated.
+        let out = run(&[r#"--settings={"deniedMcpServers":[{"serverName":"windows"}]}"#]);
+        let value = out[0].strip_prefix("--settings=").unwrap();
+        assert_eq!(json(value)["deniedMcpServers"], names);
+
+        let out = run(&["-p"]);
+        let value = out[0].strip_prefix("--settings=").unwrap();
+        assert_eq!(json(value)["deniedMcpServers"], names);
+        assert_eq!(out[1], "-p");
+
+        // Settings that can't be read are left alone.
+        assert_eq!(run(&["--settings", "{broken"]), ["--settings", "{broken"]);
+        assert_eq!(run(&["--settings"]), ["--settings"]);
     }
 
     /// T3's browser section, as it answers the hook with.
@@ -486,7 +578,7 @@ mod tests {
         let left = context(&out).unwrap();
         assert!(left.contains("`html_render`") && !left.contains("preview_"));
 
-        assert!(rewrite_subagent_start(&policy("ci"), None, &hook_answer(BROWSER)).is_none());
+        assert!(rewrite_subagent_start(&policy("theme"), None, &hook_answer(BROWSER)).is_none());
     }
 
     #[test]

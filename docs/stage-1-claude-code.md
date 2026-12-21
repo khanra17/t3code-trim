@@ -57,9 +57,7 @@ The parts of `settings.json` that trim:
   "deniedMcpServers": [
     { "serverName": "claude.ai Claude Docs" },
     { "serverName": "claude.ai Notion" },
-    { "serverName": "claude.ai TickTick" },
-    { "serverName": "windows" },
-    { "serverName": "user-browser" }
+    { "serverName": "claude.ai TickTick" }
   ],
   "enabledPlugins": { "plugin-authoring@builtin": false },
   "syncClaudeAiPlugins": false,
@@ -70,6 +68,8 @@ The parts of `settings.json` that trim:
 ```
 
 The other keys in the file (`model`, `theme`, permission mode, thinking summaries, notifications) are preferences, not trimming.
+
+Two MCP servers of the user's stay on: `windows`, which controls the Windows desktop, and `user-browser`, which controls the user's own browser. They're wanted when Claude Code runs on its own. Inside T3 Code the wrapper turns them off ([stage 2](stage-2-t3-code.md#your-own-mcp-servers)).
 
 ## What each setting removes
 
@@ -86,7 +86,6 @@ The other keys in the file (`model`, `theme`, permission mode, thinking summarie
 | `CLAUDE_CODE_USE_POWERSHELL_TOOL=0` | The `PowerShell` tool on Windows | No; not in a print-mode capture | Bash (Git Bash) is the shell. Two shell tools mean two sets of instructions and a choice the model doesn't need. Also denied, in case the variable stops working. |
 | `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS=1` | The built-in commit and pull request instructions and the git status snapshot | No; vanilla had none of these either, even in a git repository | The built-in git workflow isn't wanted. |
 | `ENABLE_CLAUDEAI_MCP_SERVERS=false`, `deniedMcpServers`, `mcp__claude_ai_*` denies | The claude.ai connectors (Notion, TickTick, Claude Docs) | No; no connector appeared in print mode | Not used in Claude Code. Three settings block the same servers in case one stops working. |
-| `deniedMcpServers`: `windows`, `user-browser` | Two user MCP servers, about 48 tools: control of the Windows desktop, and of the user's own browser | Yes | Only needed now and then. Their entries stay in `~/.claude.json`, but Claude Code doesn't start them, so neither the prompt nor the tool list mentions them. To use one, delete its line from `deniedMcpServers` and start a new session. |
 | `syncClaudeAiPlugins`, `syncClaudeAiSkills: false` | Plugins and skills synced from the claude.ai account | No | Only local ones are wanted. |
 | `attribution` empty | The co-author trailer and the "Generated with Claude Code" line | Output, not prompt | Preference. |
 

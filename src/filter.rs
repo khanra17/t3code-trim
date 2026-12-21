@@ -637,9 +637,8 @@ mod tests {
         "secrets",
         "pull-requests",
         "issues",
-        "ci",
-        "attachments",
-        "pending",
+        "workflows",
+        "mcp-servers",
     ];
 
     fn patterns(groups: &[&str]) -> Vec<String> {

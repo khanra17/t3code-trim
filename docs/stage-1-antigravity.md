@@ -200,7 +200,7 @@ Invoking `antigravity` runs a copy of this agent: the same body and tools, plus 
 In `~/.gemini/config/mcp_config.json`:
 
 - **`playwriter` is deleted, and the `playwriter` skill is kept.** Both are the same npm package driving the same Chrome. The MCP server costs about 370 tokens in every request (its three tools and its `mcp_servers` entry), and the model reads its 14,000-token manual once per conversation before first use. The skill runs `npx playwriter` through `run_command`, costs nothing until you type `/playwriter`, and works in other harnesses.
-- **`user-browser` and `windows` are enabled**: control of the user's own browser and of the Windows desktop. The agent sees their tool names under `Lazy:` and reads a schema only when it uses one. Claude Code has the same two entries, switched off ([stage 1](stage-1-claude-code.md#what-each-setting-removes)).
+- **`user-browser` and `windows` are enabled**: control of the user's own browser and of the Windows desktop. The agent sees their tool names under `Lazy:` and reads a schema only when it uses one. Both are for using Antigravity on its own; inside T3 Code the wrapper leaves them out ([stage 2](stage-2-t3-code.md#your-own-mcp-servers)).
 - **`notion` and `ticktick` are `disabled: true`**, with some of their tools in `disabledTools` too. Disabled servers can still show up by name, without tools: the built-in agent's desktop prompt listed both, and the 1.5.25 CLI prompt lists `# ticktick` under `mcp_servers` for both agents. Deleting an entry would remove the line. The desktop also connected to both at startup; that wasn't looked into.
 
 ## Where each setting applies
@@ -208,7 +208,7 @@ In `~/.gemini/config/mcp_config.json`:
 | Setting | Desktop | CLI | T3 Code (ACP) |
 | --- | --- | --- | --- |
 | Agent in `~/.gemini/config/agents` | Dropdown | `--agent` | Only through the stage-2 wrapper |
-| `mcp_config.json`: `disabled`, `disabledTools` | Yes | Yes | Yes; T3 copies the file into its profile |
+| `mcp_config.json`: `disabled`, `disabledTools` | Yes | Yes | Yes; T3 copies the file into its profile. With the stage-2 wrapper, the wrapper writes the copy |
 | `config.json` (plugins, user settings) | Yes | Yes | No; T3's profile has its own |
 | `antigravity-cli/settings.json` | No | Yes | No; T3 rewrites its ACP settings on every launch |
 

@@ -62,26 +62,16 @@ pub fn link_agents(gemini_dir: &Path) {
 }
 
 /// Writes `<profile>/config/mcp_config.json`: your ~/.gemini/config/mcp_config.json
-/// plus T3's server, started through this executable (see `mcp::bridge`). It holds
-/// no secrets: the bridge reads the thread's endpoint and token from the
-/// environment T3 gives agy. T3 stops refreshing a profile file once it changes,
-/// so this runs at every launch.
-pub fn write_mcp_config(gemini_dir: &Path) -> bool {
+/// without the `denied` servers, plus, with `t3`, T3's server, started through
+/// this executable (see `mcp::bridge`). It holds no secrets of T3's: the bridge
+/// reads the thread's endpoint and token from the environment T3 gives agy. T3
+/// stops refreshing a profile file once it changes, so this runs at every launch.
+pub fn write_mcp_config(gemini_dir: &Path, t3: bool, denied: &[String]) -> bool {
     let Ok(me) = env::current_exe() else {
         return false;
     };
     let source = sys::home().map(|h| h.join(".gemini").join("config").join("mcp_config.json"));
-    let mut config = source
-        .and_then(|p| read_json(&p))
-        .unwrap_or_else(|| serde_json::json!({}));
-    if !config.get("mcpServers").is_some_and(Value::is_object) {
-        config["mcpServers"] = serde_json::json!({});
-    }
-    config["mcpServers"][acp::T3_SERVER] = serde_json::json!({
-        "command": me.to_string_lossy(),
-        "args": [mcp::FLAG, mcp::BRIDGE_FLAG],
-        "eager": true
-    });
+    let config = mcp_config(source.and_then(|p| read_json(&p)), &me, t3, denied);
     let dir = gemini_dir.join("config");
     let path = dir.join("mcp_config.json");
     let Ok(text) = serde_json::to_string_pretty(&config) else {
@@ -98,6 +88,26 @@ pub fn write_mcp_config(gemini_dir: &Path) -> bool {
     fs::create_dir_all(&dir).is_ok()
         && fs::write(&tmp, &text).is_ok()
         && fs::rename(&tmp, &path).is_ok()
+}
+
+fn mcp_config(source: Option<Value>, me: &Path, t3: bool, denied: &[String]) -> Value {
+    let mut config = source
+        .filter(Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !config.get("mcpServers").is_some_and(Value::is_object) {
+        config["mcpServers"] = serde_json::json!({});
+    }
+    if let Some(servers) = config["mcpServers"].as_object_mut() {
+        servers.retain(|name, _| !denied.contains(name));
+    }
+    if t3 {
+        config["mcpServers"][acp::T3_SERVER] = serde_json::json!({
+            "command": me.to_string_lossy(),
+            "args": [mcp::FLAG, mcp::BRIDGE_FLAG],
+            "eager": true
+        });
+    }
+    config
 }
 
 /// The first `agy` on PATH other than this wrapper. T3 Code prefers one over
@@ -166,6 +176,31 @@ mod tests {
         assert_eq!(first_agy(&path, Some(&me)), Some(real.join(name)));
         assert_eq!(first_agy(&path, None), Some(mine.join(name)));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn denied_servers_stay_out_of_the_profile() {
+        let source = serde_json::json!({
+            "mcpServers": { "windows": { "command": "w" }, "notes": { "command": "n" } },
+            "other": 1
+        });
+        let denied = ["windows".to_string()];
+        let names = |c: &Value| -> Vec<String> {
+            c["mcpServers"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        };
+        let me = Path::new("/agy");
+        let with_t3 = mcp_config(Some(source.clone()), me, true, &denied);
+        assert_eq!(names(&with_t3), ["notes", "t3-code"]);
+        assert_eq!(with_t3["other"], 1);
+        let without = mcp_config(Some(source.clone()), me, false, &denied);
+        assert_eq!(names(&without), ["notes"]);
+        assert_eq!(mcp_config(Some(source.clone()), me, false, &[]), source);
+        assert_eq!(names(&mcp_config(None, me, true, &denied)), ["t3-code"]);
     }
 
     #[test]

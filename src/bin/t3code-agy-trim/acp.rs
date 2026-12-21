@@ -228,7 +228,7 @@ mod tests {
     const APPEND: &str = include_str!("../../../tests/fixtures/t3-acp-append.txt");
 
     /// Every group except previews, HTML views, background waits and `send_to_user`.
-    const USER_DENY: &str = "orchestration,threads,projects,theme,environment,worktrees,devices,schedule,secrets,pull-requests,issues,ci,attachments,pending,feedback";
+    const USER_DENY: &str = "orchestration,threads,projects,theme,environment,worktrees,devices,schedule,secrets,pull-requests,issues,workflows,mcp-servers,feedback";
 
     fn rewriter(list: &str) -> Rewriter {
         rewriter_keeping(list, "")
@@ -455,7 +455,11 @@ mod tests {
 
     #[test]
     fn allowed_append_stays() {
-        let msg = parse(&rewriter("ci").rewrite(&session_new()).unwrap());
+        let msg = parse(
+            &rewriter("ci_logs,ci_rerun")
+                .rewrite(&session_new())
+                .unwrap(),
+        );
         let append = msg
             .pointer("/params/_meta/antigravity/systemPrompt/append")
             .unwrap();

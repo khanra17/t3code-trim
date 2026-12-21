@@ -1,6 +1,6 @@
 # t3code-trim
 
-[T3 Code](https://github.com/pingdotgg/t3code) runs coding agents such as Claude Code and Antigravity. It gives each one its own tools, plus instructions for all of them, including tools you never use. This repository has a wrapper for each harness. You set it as that provider's binary in T3 Code and list the tool groups you don't want. It removes those tools and the instructions about them, and leaves the rest of the prompt alone.
+[T3 Code](https://github.com/pingdotgg/t3code) runs coding agents such as Claude Code and Antigravity. It gives each one its own tools, plus instructions for all of them, including tools you never use. This repository has a wrapper for each harness. You set it as that provider's binary in T3 Code and list the tool groups you don't want. It removes those tools and the instructions about them, and leaves the rest of the prompt alone. It can also turn off MCP servers of your own inside T3 Code only, so they stay available when you use the harness directly.
 
 | Harness | Wrapper | Executable | Options in T3 Code |
 | --- | --- | --- | --- |
@@ -27,17 +27,13 @@ Download the build for your system from [Releases](../../releases). It has a fol
 In T3 Code, open **Settings → Providers → Claude** and set:
 
 - **Binary path**: the full path to `t3code-claude-trim/t3code-claude-trim.exe` (no `.exe` on Linux and macOS).
-- **Launch arguments**: the groups to remove, for example:
+- **Launch arguments**: what to remove and what to keep. The setup in use here, and a good start:
 
   ```
-  --trim-deny pull-requests,issues,ci
+  --trim-deny t3,mcp__windows,mcp__user-browser --trim-keep orchestration,background-wait,html,send-to-user
   ```
 
-  Or remove everything except the tools you name:
-
-  ```
-  --trim-deny t3 --trim-keep delegate_task,orchestrator_capabilities,task_status,task_cancel
-  ```
+This removes every T3 tool except delegating work to other models, waiting for background commands, showing charts and pages in the thread, and sending a full message mid-turn: 8 of 103 tools. It also turns off two MCP servers of your own, `windows` and `user-browser`; name yours instead, or leave those two out. To remove only a few [groups](#groups), list just them: `--trim-deny pull-requests,issues`.
 
 T3 Code stops a provider's running threads when its settings change, so do this while none is working.
 
@@ -48,12 +44,12 @@ T3 Code stops a provider's running threads when its settings change, so do this 
    ```json
    {
      "agent": "antigravity",
-     "deny": "t3",
-     "keep": "orchestration,t3_thread_read,t3_thread_send"
+     "deny": "t3,mcp__windows,mcp__user-browser",
+     "keep": "orchestration,html,send-to-user"
    }
    ```
 
-   `keep` is optional; without it, list the groups to remove in `deny`.
+   These are the same lists as for Claude Code, without `background-wait`, which T3 doesn't explain to Antigravity. `agent` runs your own [custom agent](docs/stage-1-antigravity.md#the-agent), here one named `antigravity`; leave it out to keep the built-in agent. `keep` is optional too: without it, list the groups to remove in `deny`.
 
 2. In T3 Code, open **Settings → Providers → Antigravity** and set **Binary path** to that `agy.exe` (no `.exe` on Linux and macOS).
 3. Start a new thread. Existing threads keep the agent they started with.
@@ -66,7 +62,7 @@ Each option has the same name everywhere: a `--trim-` launch argument for Claude
 
 | Option | Claude Code | Antigravity | Variable | Effect |
 | --- | --- | --- | --- | --- |
-| deny | `--trim-deny <list>` | `"deny"` | `DENY` | Groups, T3 tool names or deny patterns to remove. |
+| deny | `--trim-deny <list>` | `"deny"` | `DENY` | Groups, T3 tool names or deny patterns to remove, and [your own MCP servers](#your-own-mcp-servers) to turn off. |
 | keep | `--trim-keep <list>` | `"keep"` | `KEEP` | Groups, T3 tool names or patterns to keep although `deny` covers them. |
 | target | `--trim-target <path>` | `"target"` | `TARGET` | The real harness. Default: `~/.local/bin/claude`, where Claude Code's native installer puts it; for Antigravity, `agy` on `PATH`, else T3 Code's managed runtime in `~/.t3/tools/antigravity-acp`, the order T3 Code uses. |
 | log | `--trim-log <file>` | `"log"` | `LOG` | Append what each rewrite removed to a file. |
@@ -82,43 +78,48 @@ Both wrappers also take `--trim-preview <file>`, which prints a saved block of T
 
 ## Groups
 
-| Group | Removes |
-| --- | --- |
-| `orchestration` | `delegate_task`, `task_*`, `orchestrator_capabilities` |
-| `threads` | `t3_thread_*`, `create_threads`, `t3_queue`, `t3_submit_output`, and the groups `workflows`, `attachments` and `pending` |
-| `workflows` | `t3_workflow*` |
-| `attachments` | `t3_attachment_*`, `t3_thread_send_attachments` |
-| `pending` | `t3_pending_request` |
-| `projects` | `t3_project_*` |
-| `worktrees` | `t3_worktree_*` |
-| `pull-requests` | pull request tools, and the group `ci` |
-| `ci` | `ci_logs`, `ci_rerun` |
-| `issues` | issue tools |
-| `environment` | `t3_environment_*`, and the group `mcp-servers` |
-| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` |
-| `devices` | `device_*` |
-| `preview` | `preview_*`, `t3_preview_*` |
-| `html` | `html_preview`, `html_render` |
-| `send-to-user` | `send_to_user` |
-| `background-wait` | `t3_background_wait` |
-| `schedule` | scheduled task tools |
-| `secrets` | `request_secret` |
-| `theme` | `t3_theme_*` |
-| `widgets` | `t3_widget_*` |
-| `feedback` | `t3_feedback` |
-| `t3` | every T3 tool |
+Every T3 tool is in one group, by the feature it's used for.
 
-[Stage 2](docs/stage-2-t3-code.md#whats-kept) lists every tool in each group. A group takes along what is only useful with it, so `pull-requests` includes the checks in `ci`. To remove a group except a few of its tools, deny the group and keep those: `--trim-deny pull-requests --trim-keep ci_logs`.
+| Group | Tools | For |
+| --- | --- | --- |
+| `orchestration` | `delegate_task`, `task_*`, `orchestrator_capabilities` | Handing work to other models |
+| `threads` | `t3_thread_*`, `create_threads`, `t3_queue`, `t3_submit_output`, `t3_pending_request`, `t3_attachment_*` | Starting, reading, steering and organizing threads, their files, and the questions waiting in them |
+| `projects` | `t3_project_*` | T3's project list |
+| `worktrees` | `t3_worktree_*` | Threads' git worktrees |
+| `workflows` | `t3_workflow`, `t3_workflow_stop` | Scripts that run many threads |
+| `pull-requests` | `*pull_request*`, `ci_logs`, `ci_rerun` | Pull requests and their checks |
+| `issues` | `*issue*` | Issues |
+| `preview` | `preview_*`, `t3_preview_*` | T3's shared browser |
+| `devices` | `device_*` | Simulators, emulators and phones |
+| `html` | `html_preview`, `html_render` | Charts and pages shown in the thread |
+| `send-to-user` | `send_to_user` | A full message before the turn ends |
+| `background-wait` | `t3_background_wait` | Keeping a thread open for a background command |
+| `schedule` | `schedule_task`, `*_scheduled_task*` | Scheduled tasks |
+| `secrets` | `request_secret` | Asking for passwords and tokens |
+| `environment` | `t3_environment_*` | T3's own settings and linked machines |
+| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` | The MCP servers set up in T3 |
+| `theme` | `t3_theme_*` | T3's look and sidebar |
+| `widgets` | `t3_widget_*` | Phone widgets |
+| `feedback` | `t3_feedback` | Feedback to T3's makers |
+| `t3` | every T3 tool | |
+
+[Stage 2](docs/stage-2-t3-code.md#whats-kept) lists every tool by name. To remove a group except a few of its tools, deny the group and keep those: `--trim-deny pull-requests --trim-keep ci_logs`.
 
 Both lists also take single T3 tool names, such as `link_issue`, and patterns, such as `mcp__t3-code__*issue*`. `--trim-help` shows the patterns behind each group.
 
 With `"deny": "t3"`, a tool T3 adds in an update is off for Antigravity until you add it to `keep`, because there the wrapper filters the tool list itself. For Claude Code it depends: Claude Code's own deny list does the removing and can't make exceptions, so with `--trim-keep` the wrapper passes it the known tools you don't keep, one by one where needed, and a new tool can show up until it's in `src/t3.rs`. `node tools/t3-source.mjs tools` lists the ones that are missing.
 
+## Your own MCP servers
+
+To have a server of yours in Claude Code or Antigravity but not in T3 Code, leave it on in the harness and add `mcp__<server>` to `deny`, with the name it has in the harness's MCP settings: `mcp__windows` for a server named `windows`. Inside T3 Code the server then isn't started, and neither its tools nor its instructions reach the model. To use it in T3 again, take the name out of the list and start a new thread.
+
+`mcp__<server>__<tool>` denies a single tool, in Claude Code only: the server keeps running, and its instructions stay. For Antigravity, use `disabledTools` in `~/.gemini/config/mcp_config.json`.
+
 ## What each wrapper changes
 
 ### Claude Code
 
-T3 sends its instructions as `appendSystemPrompt` in the first message to Claude Code. When its browser or devices are on, it also sends their section to every subagent, as the answer to a `SubagentStart` hook. The wrapper rewrites only those two, passes `deny` on as `--disallowedTools` so the tools themselves go too, and passes everything else through unchanged.
+T3 sends its instructions as `appendSystemPrompt` in the first message to Claude Code. When its browser or devices are on, it also sends their section to every subagent, as the answer to a `SubagentStart` hook. The wrapper rewrites only those two, passes `deny` on as `--disallowedTools` so the tools themselves go too, and passes everything else through unchanged. Servers of yours in `deny` are added to `deniedMcpServers` in the `--settings` argument T3 passes; your own settings files aren't touched.
 
 Tools you remove in Claude Code's own settings count too: `permissions.deny`, `disableWorkflows` (or `enableWorkflows: false`) and `disableArtifact` (or `enableArtifact: false`). T3's instructions about them are removed even if you don't list them.
 
@@ -135,7 +136,7 @@ T3 adds three things to an Antigravity session, and the wrapper filters each:
 With `agent` set, it also:
 
 - adds `--agent <name>` and links T3's private profile to your agents. T3 runs `agy` with its own `GEMINI_HOME`, and an agent name `agy` can't find silently falls back to the built-in agent;
-- moves T3's MCP server into the profile's `mcp_config.json`, because custom agents ignore MCP servers passed over ACP. The file is your `~/.gemini/config/mcp_config.json` plus a `t3-code` entry that starts T3's bridge through the wrapper. The entry holds no secrets: the bridge reads the thread's endpoint and token from the environment T3 gives `agy`. The agent then reaches T3's tools with `call_mcp_tool`, as it does any MCP server's.
+- moves T3's MCP server into the profile's `mcp_config.json`, because custom agents ignore MCP servers passed over ACP. The file is your `~/.gemini/config/mcp_config.json`, without the servers you deny, plus a `t3-code` entry that starts T3's bridge through the wrapper. The entry holds no secrets: the bridge reads the thread's endpoint and token from the environment T3 gives `agy`. The agent then reaches T3's tools with `call_mcp_tool`, as it does any MCP server's.
 
 ## How the instructions are filtered
 
