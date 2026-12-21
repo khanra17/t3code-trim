@@ -51,7 +51,7 @@ For Antigravity: `"deny": "t3,third-party"`, `"keep": "orchestration,background-
 
 Of T3's 103 tools, 8 are kept: handing subtasks to other models, waiting for background commands, showing charts and pages in the thread, and showing a full message mid-turn. T3 explains the background wait to Claude Code only; for Antigravity it's just available.
 
-| Group | Tools | |
+| Group | Tools | Status |
 | --- | --- | --- |
 | `orchestration` | `delegate_task`, `orchestrator_capabilities`, `task_cancel`, `task_status` | Kept |
 | `html` | `html_preview`, `html_render` | Kept |
@@ -196,7 +196,7 @@ Checked with `agy` 1.6.1 and the current lists, started the way T3 starts it: th
 
 - **Updates:** T3 doesn't offer updates while a custom binary path is set. The wrapper runs `agy` from `PATH` when there is one, as T3 does, so `agy update` keeps it current. Only if it falls back to T3's managed runtime: clear the path, update in T3, then set it again.
 - **Uninstalling:** clear the binary path and delete `config/mcp_config.json` in the T3 profile (`~/.t3/userdata/providers/antigravity/<hash>/`). Otherwise T3 keeps the wrapper's version of that file.
-- **Your own MCP servers** in `~/.gemini/config/mcp_config.json` reach the agent in T3 too, unless `deny` covers them.
+- **Third-party MCP servers** in `~/.gemini/config/mcp_config.json` reach the agent in T3 too, unless `deny` covers them.
 
 ### Why the executable is named `agy`
 

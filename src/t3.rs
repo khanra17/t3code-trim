@@ -524,8 +524,8 @@ mod tests {
         assert!(rules.contains(&"Agent".to_string()));
         assert!(!rules.contains(&"mcp__t3-code__*".to_string()));
         assert_eq!(
-            trim("ci,link_issue", "").disallowed(),
-            ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]
+            trim("devices,link_issue", "").disallowed(),
+            ["mcp__t3-code__device_*", "mcp__t3-code__link_issue"]
         );
     }
 
