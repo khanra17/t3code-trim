@@ -41,37 +41,37 @@ Captured with the prompt `Reply with just the word: ok`, with T3 Code 0.1.14 and
 
 ## What's kept
 
-Everything from T3 is denied except a keep list. For Claude Code:
+Everything from T3 is denied except a keep list, and so is every [third-party MCP server](#third-party-mcp-servers). Both harnesses use the same lists. For Claude Code:
 
 ```
---trim-deny t3,mcp__windows,mcp__user-browser --trim-keep orchestration,background-wait,html,send-to-user
+--trim-deny t3,third-party --trim-keep orchestration,background-wait,html,send-to-user
 ```
 
-For Antigravity: `"deny": "t3,mcp__windows,mcp__user-browser"`, `"keep": "orchestration,html,send-to-user"`. The two `mcp__` names are [servers of the user's](#your-own-mcp-servers), not T3's.
+For Antigravity: `"deny": "t3,third-party"`, `"keep": "orchestration,background-wait,html,send-to-user"`.
 
-Of T3's 103 tools, Claude Code keeps 8 and Antigravity 7: handing subtasks to other models, showing charts and pages in the thread, and showing a full message mid-turn. Claude Code also keeps the wait for background commands, which T3 explains to it but not to Antigravity.
+Of T3's 103 tools, 8 are kept: handing subtasks to other models, waiting for background commands, showing charts and pages in the thread, and showing a full message mid-turn. T3 explains the background wait to Claude Code only; for Antigravity it's just available.
 
-| Group | Tools | Claude Code | Antigravity |
-| --- | --- | --- | --- |
-| `orchestration` | `delegate_task`, `orchestrator_capabilities`, `task_cancel`, `task_status` | Kept | Kept |
-| `html` | `html_preview`, `html_render` | Kept | Kept |
-| `send-to-user` | `send_to_user` | Kept | Kept |
-| `background-wait` | `t3_background_wait` | Kept | Denied |
-| `threads` | `create_threads`, `t3_attachment_discard`, `t3_attachment_prepare_upload`, `t3_pending_request`, `t3_queue`, `t3_submit_output`, `t3_thread_configure`, `t3_thread_force_stop`, `t3_thread_group`, `t3_thread_handoff`, `t3_thread_import`, `t3_thread_interrupt`, `t3_thread_launch`, `t3_thread_list`, `t3_thread_organize`, `t3_thread_read`, `t3_thread_search`, `t3_thread_send`, `t3_thread_send_attachments`, `t3_thread_transfer`, `t3_thread_update`, `t3_thread_wait` | Denied | Denied |
-| `projects` | `t3_project_clone`, `t3_project_create`, `t3_project_delete`, `t3_project_list`, `t3_project_read`, `t3_project_update` | Denied | Denied |
-| `worktrees` | `t3_worktree_handoff`, `t3_worktree_list`, `t3_worktree_status` | Denied | Denied |
-| `workflows` | `t3_workflow`, `t3_workflow_stop` | Denied | Denied |
-| `pull-requests` | `ci_logs`, `ci_rerun`, `link_pull_request`, `link_pull_requests`, `list_thread_pull_requests`, `pull_request_create`, `pull_request_list`, `pull_request_merge`, `pull_request_read`, `pull_request_respond`, `pull_request_review`, `pull_request_update`, `read_pull_request_guide`, `unlink_pull_request`, `unlink_pull_requests`, `unwatch_pull_request`, `watch_pull_request`, `write_pull_request_guides` | Denied | Denied |
-| `issues` | `comment_on_issue`, `create_issue`, `link_issue`, `list_issues`, `list_thread_issues`, `read_issue`, `set_issue_state`, `unlink_issue` | Denied | Denied |
-| `preview` | `preview_act`, `preview_dialog`, `preview_evaluate`, `preview_navigate`, `preview_open`, `preview_recording_start`, `preview_recording_stop`, `preview_resize`, `preview_set_appearance`, `preview_snapshot`, `preview_status`, `preview_wait_for`, `t3_preview_close`, `t3_preview_list` | Denied | Denied |
-| `devices` | `device_close`, `device_list`, `device_open`, `device_screenshot` | Denied | Denied |
-| `schedule` | `delete_scheduled_task`, `list_scheduled_tasks`, `run_scheduled_task_now`, `schedule_task` | Denied | Denied |
-| `secrets` | `request_secret` | Denied | Denied |
-| `environment` | `t3_environment_link`, `t3_environment_links`, `t3_environment_preferences_update`, `t3_environment_read`, `t3_environment_unlink` | Denied | Denied |
-| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` | Denied | Denied |
-| `theme` | `t3_theme_read`, `t3_theme_set` | Denied | Denied |
-| `widgets` | `t3_widget_delete`, `t3_widget_list`, `t3_widget_set` | Denied | Denied |
-| `feedback` | `t3_feedback` | Denied | Denied |
+| Group | Tools | |
+| --- | --- | --- |
+| `orchestration` | `delegate_task`, `orchestrator_capabilities`, `task_cancel`, `task_status` | Kept |
+| `html` | `html_preview`, `html_render` | Kept |
+| `send-to-user` | `send_to_user` | Kept |
+| `background-wait` | `t3_background_wait` | Kept |
+| `threads` | `create_threads`, `t3_attachment_discard`, `t3_attachment_prepare_upload`, `t3_pending_request`, `t3_queue`, `t3_submit_output`, `t3_thread_configure`, `t3_thread_force_stop`, `t3_thread_group`, `t3_thread_handoff`, `t3_thread_import`, `t3_thread_interrupt`, `t3_thread_launch`, `t3_thread_list`, `t3_thread_organize`, `t3_thread_read`, `t3_thread_search`, `t3_thread_send`, `t3_thread_send_attachments`, `t3_thread_transfer`, `t3_thread_update`, `t3_thread_wait` | Denied |
+| `projects` | `t3_project_clone`, `t3_project_create`, `t3_project_delete`, `t3_project_list`, `t3_project_read`, `t3_project_update` | Denied |
+| `worktrees` | `t3_worktree_handoff`, `t3_worktree_list`, `t3_worktree_status` | Denied |
+| `workflows` | `t3_workflow`, `t3_workflow_stop` | Denied |
+| `pull-requests` | `ci_logs`, `ci_rerun`, `link_pull_request`, `link_pull_requests`, `list_thread_pull_requests`, `pull_request_create`, `pull_request_list`, `pull_request_merge`, `pull_request_read`, `pull_request_respond`, `pull_request_review`, `pull_request_update`, `read_pull_request_guide`, `unlink_pull_request`, `unlink_pull_requests`, `unwatch_pull_request`, `watch_pull_request`, `write_pull_request_guides` | Denied |
+| `issues` | `comment_on_issue`, `create_issue`, `link_issue`, `list_issues`, `list_thread_issues`, `read_issue`, `set_issue_state`, `unlink_issue` | Denied |
+| `preview` | `preview_act`, `preview_dialog`, `preview_evaluate`, `preview_navigate`, `preview_open`, `preview_recording_start`, `preview_recording_stop`, `preview_resize`, `preview_set_appearance`, `preview_snapshot`, `preview_status`, `preview_wait_for`, `t3_preview_close`, `t3_preview_list` | Denied |
+| `devices` | `device_close`, `device_list`, `device_open`, `device_screenshot` | Denied |
+| `schedule` | `delete_scheduled_task`, `list_scheduled_tasks`, `run_scheduled_task_now`, `schedule_task` | Denied |
+| `secrets` | `request_secret` | Denied |
+| `environment` | `t3_environment_link`, `t3_environment_links`, `t3_environment_preferences_update`, `t3_environment_read`, `t3_environment_unlink` | Denied |
+| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` | Denied |
+| `theme` | `t3_theme_read`, `t3_theme_set` | Denied |
+| `widgets` | `t3_widget_delete`, `t3_widget_list`, `t3_widget_set` | Denied |
+| `feedback` | `t3_feedback` | Denied |
 
 **The browser.** `preview_*` isn't needed to work on a web app. In a benchmark of 14 threads, agents started the app from the terminal, checked it with HTTP requests and the project's own browser tests, and took screenshots with Playwright scripts. None used T3's browser. It's for a page you and the agent look at together. To get it back, add `preview` to the keep list.
 
@@ -81,18 +81,24 @@ The group `t3` is every T3 tool. Each tool is in one other group, the feature it
 
 A tool T3 adds in an update stays off for Antigravity, where the wrapper filters the list itself. In Claude Code it can show up until it's in the catalog in `src/t3.rs`, because Claude Code's deny list can't make exceptions, so the wrapper has to name what goes. After an update, run `node tools/t3-source.mjs tools`, which lists the tools the catalog is missing. The test `every_t3_tool_is_in_exactly_one_group` catches tools in the catalog without a group.
 
-## Your own MCP servers
+## Third-party MCP servers
 
-`windows` (controls the Windows desktop) and `user-browser` (controls the user's own browser) are on in both harnesses, for using them directly. Inside T3 they're off, because the deny lists name them as `mcp__windows` and `mcp__user-browser`.
+MCP servers set up in the harness itself are for using it directly. Inside T3 they're off, whatever they are, because the deny lists contain `third-party`. A server added later is off in T3 without a change here.
 
-| | How the wrapper turns a server off |
+| | How the wrapper turns servers off |
 | --- | --- |
-| Claude Code | Adds it to `deniedMcpServers` in the `--settings` JSON T3 passes. Claude Code combines that with your own list and doesn't start the server. |
-| Antigravity | Leaves its entry out of the `mcp_config.json` it writes to T3's profile. An entry with `disabled: true` would still show the server's name in the prompt. |
+| Claude Code, all | Adds `--strict-mcp-config`: Claude Code then ignores every MCP configuration of its own, in your settings, the project's `.mcp.json`, plugins and connectors, and uses only what T3 passes. |
+| Claude Code, all but the ones in `keep` | That flag has no exceptions, so the wrapper adds `allowedMcpServers`, with T3's server and the kept ones, to the `--settings` JSON T3 passes. |
+| Claude Code, `mcp__<server>` | Adds the server to `deniedMcpServers` in the same JSON, which Claude Code combines with your own list. |
+| Antigravity | Leaves the servers out of the `mcp_config.json` it writes to T3's profile, the only file `agy` reads servers from there. An entry with `disabled: true` would still show the server's name in the prompt. |
 
-Hiding only the tools wouldn't be enough. In Claude Code 2.1.353, with just `--disallowedTools mcp__windows,mcp__user-browser`, both servers still ran, three tools for reading MCP resources were added, and the instructions of `windows` stayed in the prompt. With `deniedMcpServers` all of that is gone.
+A single tool, `mcp__<server>__<tool>`, is hidden through `--disallowedTools` in Claude Code and `disabledTools` in that `mcp_config.json` in Antigravity.
 
-To use one in T3, take its name out of the launch arguments or `t3code-agy-trim.json`, and start a new thread. Changing the launch arguments stops running Claude threads; the Antigravity file is read at the next start.
+Hiding all of a server's tools isn't enough to turn it off. In Claude Code 2.1.353, with only `--disallowedTools mcp__<server>`, the server still ran, its instructions stayed in the prompt, and three tools for reading MCP resources were added. With the settings above, all of that is gone.
+
+**Servers set up in T3's own settings** reach Claude Code the way T3's server does, so `third-party` leaves them on. `mcp__<server>` in `deny` turns one off, and with a third-party server in `keep` they have to be kept by name too. Antigravity gets them over ACP, where a custom agent ignores them.
+
+To use a third-party server in T3, add `mcp__<server>` to the keep list and start a new thread. Changing the launch arguments stops running Claude threads; the Antigravity file is read at the next start.
 
 ## Instructions
 
@@ -157,7 +163,7 @@ In **Settings → Providers → Claude**:
 
 T3 Code stops the provider's running threads when these change.
 
-The wrapper rewrites `appendSystemPrompt` and the `SubagentStart` answers, and passes the list on as `--disallowedTools`, so the tools and their instructions go together. It adds your denied servers to `--settings`. It also reads stage 1's `permissions.deny`, `disableWorkflows` and `disableArtifact`, so T3's lines about tools removed there, such as `Workflow` or `ScheduleWakeup`, go too.
+The wrapper rewrites `appendSystemPrompt` and the `SubagentStart` answers, and passes the list on as `--disallowedTools`, so the tools and their instructions go together. It also reads stage 1's `permissions.deny`, `disableWorkflows` and `disableArtifact`, so T3's lines about tools removed there, such as `Workflow` or `ScheduleWakeup`, go too.
 
 ## Antigravity in T3
 
@@ -170,8 +176,8 @@ with `t3code-agy-trim.json` next to it:
 ```json
 {
   "agent": "antigravity",
-  "deny": "t3,mcp__windows,mcp__user-browser",
-  "keep": "orchestration,html,send-to-user"
+  "deny": "t3,third-party",
+  "keep": "orchestration,background-wait,html,send-to-user"
 }
 ```
 
@@ -180,7 +186,7 @@ Threads started before the switch keep the agent they started with.
 With this config the wrapper:
 
 1. adds `--agent antigravity` and links T3's profile to `~/.gemini/config/agents`;
-2. writes the profile's `mcp_config.json`: your own, without `windows` and `user-browser`, plus T3's MCP server, because custom agents ignore servers passed over ACP. The agent then reaches T3's tools through `call_mcp_tool`, which `inheritMcp: true` provides;
+2. writes the profile's `mcp_config.json`: your own, without the third-party servers you deny, plus T3's MCP server, because custom agents ignore servers passed over ACP. The agent then reaches T3's tools through `call_mcp_tool`, which `inheritMcp: true` provides;
 3. filters `<t3_code_instructions>` and removes `<pull_request_linking>`, as in [Instructions](#instructions);
 4. filters the MCP server so denied tools are neither listed, found by `tool_search` nor callable through `tool_call`. A call to a denied tool gets the error "The T3 tool `<name>` is turned off here." That tool result is the only text the wrapper writes.
 
@@ -190,7 +196,7 @@ Checked with `agy` 1.6.1 and the current lists, started the way T3 starts it: th
 
 - **Updates:** T3 doesn't offer updates while a custom binary path is set. The wrapper runs `agy` from `PATH` when there is one, as T3 does, so `agy update` keeps it current. Only if it falls back to T3's managed runtime: clear the path, update in T3, then set it again.
 - **Uninstalling:** clear the binary path and delete `config/mcp_config.json` in the T3 profile (`~/.t3/userdata/providers/antigravity/<hash>/`). Otherwise T3 keeps the wrapper's version of that file.
-- **Your own MCP servers** in `~/.gemini/config/mcp_config.json` reach the agent in T3 too, except the ones in `deny`. The wrapper turns those off whole; it filters single tools only for T3's server.
+- **Your own MCP servers** in `~/.gemini/config/mcp_config.json` reach the agent in T3 too, unless `deny` covers them.
 
 ### Why the executable is named `agy`
 

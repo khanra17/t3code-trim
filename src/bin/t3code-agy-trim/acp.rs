@@ -26,7 +26,7 @@ const SESSION_METHODS: [&str; 4] = [
     "session/resume",
     "session/fork",
 ];
-pub const T3_SERVER: &str = "t3-code";
+pub const T3_SERVER: &str = t3::SERVER;
 const OPEN_TAG: &str = "<t3_code_instructions>";
 const CLOSE_TAG: &str = "</t3_code_instructions>";
 /// T3's fallback for calling its tools from a terminal when its MCP server is
@@ -179,9 +179,16 @@ impl Rewriter {
             return;
         };
         let drop_server = self.denies_server() || self.t3_server_in_profile;
+        let denied = self.tools.denied_servers();
         servers.retain_mut(|s| {
-            if s.get("name").and_then(Value::as_str) != Some(T3_SERVER) {
-                return true;
+            let name = s.get("name").and_then(Value::as_str).unwrap_or_default();
+            if name != T3_SERVER {
+                // One set up in T3 itself: off only when denied by name.
+                let keep = !denied.iter().any(|d| d == name);
+                if !keep {
+                    removed.push(format!("mcpServer {name}"));
+                }
+                return keep;
             }
             if drop_server {
                 removed.push("mcpServer t3-code".into());
@@ -439,7 +446,10 @@ mod tests {
             1
         );
 
-        let mut r = rewriter(USER_DENY);
+        let msg = parse(&rewriter("t3,mcp__other").rewrite(&session_new()).unwrap());
+        assert_eq!(msg.pointer("/params/mcpServers").unwrap(), &json!([]));
+
+        let mut r = rewriter(&format!("{USER_DENY},third-party"));
         r.t3_server_in_profile = true;
         let msg = parse(&r.rewrite(&session_new()).unwrap());
         assert_eq!(msg.pointer("/params/mcpServers/0/name").unwrap(), "other");

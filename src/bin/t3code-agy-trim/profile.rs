@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use t3code_trim::sys;
+use t3code_trim::t3::Trim;
 
 use crate::{acp, mcp, read_json};
 
@@ -62,16 +63,17 @@ pub fn link_agents(gemini_dir: &Path) {
 }
 
 /// Writes `<profile>/config/mcp_config.json`: your ~/.gemini/config/mcp_config.json
-/// without the `denied` servers, plus, with `t3`, T3's server, started through
-/// this executable (see `mcp::bridge`). It holds no secrets of T3's: the bridge
-/// reads the thread's endpoint and token from the environment T3 gives agy. T3
-/// stops refreshing a profile file once it changes, so this runs at every launch.
-pub fn write_mcp_config(gemini_dir: &Path, t3: bool, denied: &[String]) -> bool {
+/// without the third-party servers and tools `trim` denies, plus, with `t3`, T3's
+/// server, started through this executable (see `mcp::bridge`). It holds no
+/// secrets of T3's: the bridge reads the thread's endpoint and token from the
+/// environment T3 gives agy. T3 stops refreshing a profile file once it changes,
+/// so this runs at every launch. It's the only place agy reads servers from in T3.
+pub fn write_mcp_config(gemini_dir: &Path, t3: bool, trim: &Trim) -> bool {
     let Ok(me) = env::current_exe() else {
         return false;
     };
     let source = sys::home().map(|h| h.join(".gemini").join("config").join("mcp_config.json"));
-    let config = mcp_config(source.and_then(|p| read_json(&p)), &me, t3, denied);
+    let config = mcp_config(source.and_then(|p| read_json(&p)), &me, t3, trim);
     let dir = gemini_dir.join("config");
     let path = dir.join("mcp_config.json");
     let Ok(text) = serde_json::to_string_pretty(&config) else {
@@ -90,7 +92,7 @@ pub fn write_mcp_config(gemini_dir: &Path, t3: bool, denied: &[String]) -> bool 
         && fs::rename(&tmp, &path).is_ok()
 }
 
-fn mcp_config(source: Option<Value>, me: &Path, t3: bool, denied: &[String]) -> Value {
+fn mcp_config(source: Option<Value>, me: &Path, t3: bool, trim: &Trim) -> Value {
     let mut config = source
         .filter(Value::is_object)
         .unwrap_or_else(|| serde_json::json!({}));
@@ -98,7 +100,21 @@ fn mcp_config(source: Option<Value>, me: &Path, t3: bool, denied: &[String]) -> 
         config["mcpServers"] = serde_json::json!({});
     }
     if let Some(servers) = config["mcpServers"].as_object_mut() {
-        servers.retain(|name, _| !denied.contains(name));
+        // One with `disabled: true` would still be named in the prompt.
+        servers.retain(|name, _| !trim.denies_server(name));
+        for (server, tool) in trim.denied_server_tools() {
+            let Some(server) = servers.get_mut(server).filter(|s| s.is_object()) else {
+                continue;
+            };
+            if !server.get("disabledTools").is_some_and(Value::is_array) {
+                server["disabledTools"] = serde_json::json!([]);
+            }
+            if let Some(tools) = server["disabledTools"].as_array_mut() {
+                if !tools.iter().any(|t| t == tool) {
+                    tools.push(tool.into());
+                }
+            }
+        }
     }
     if t3 {
         config["mcpServers"][acp::T3_SERVER] = serde_json::json!({
@@ -181,26 +197,39 @@ mod tests {
     #[test]
     fn denied_servers_stay_out_of_the_profile() {
         let source = serde_json::json!({
-            "mcpServers": { "windows": { "command": "w" }, "notes": { "command": "n" } },
+            "mcpServers": {
+                "a": { "command": "a" },
+                "b": { "command": "b", "disabledTools": ["x"] }
+            },
             "other": 1
         });
-        let denied = ["windows".to_string()];
-        let names = |c: &Value| -> Vec<String> {
-            c["mcpServers"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .cloned()
-                .collect()
+        let config = |t3: bool, deny: &str, keep: &str| {
+            let mut trim = Trim::default();
+            trim.deny(deny);
+            trim.keep(keep);
+            mcp_config(Some(source.clone()), Path::new("/agy"), t3, &trim)
         };
-        let me = Path::new("/agy");
-        let with_t3 = mcp_config(Some(source.clone()), me, true, &denied);
-        assert_eq!(names(&with_t3), ["notes", "t3-code"]);
-        assert_eq!(with_t3["other"], 1);
-        let without = mcp_config(Some(source.clone()), me, false, &denied);
-        assert_eq!(names(&without), ["notes"]);
-        assert_eq!(mcp_config(Some(source.clone()), me, false, &[]), source);
-        assert_eq!(names(&mcp_config(None, me, true, &denied)), ["t3-code"]);
+        let names = |c: &Value| -> Vec<String> {
+            let servers = c["mcpServers"].as_object().unwrap();
+            servers.keys().cloned().collect()
+        };
+        assert_eq!(config(false, "t3", ""), source);
+        assert_eq!(names(&config(true, "t3", "")), ["a", "b", "t3-code"]);
+        assert_eq!(names(&config(true, "t3,mcp__a", "")), ["b", "t3-code"]);
+        assert_eq!(names(&config(true, "t3,third-party", "")), ["t3-code"]);
+        assert_eq!(names(&config(false, "third-party", "mcp__a")), ["a"]);
+        assert_eq!(config(true, "third-party", "")["other"], 1);
+
+        let tools = config(false, "mcp__a__y,mcp__b__x,mcp__b__y,mcp__c__z", "");
+        assert_eq!(names(&tools), ["a", "b"]);
+        assert_eq!(
+            tools["mcpServers"]["a"]["disabledTools"],
+            serde_json::json!(["y"])
+        );
+        assert_eq!(
+            tools["mcpServers"]["b"]["disabledTools"],
+            serde_json::json!(["x", "y"])
+        );
     }
 
     #[test]

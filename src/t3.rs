@@ -208,24 +208,13 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("t3", &["mcp__t3-code__*"]),
 ];
 
-/// Groups of earlier versions that are part of another one now. Lists that name
-/// them keep working; nothing else mentions them.
-const OLD_GROUPS: &[(&str, &[&str])] = &[
-    ("ci", &["mcp__t3-code__ci_*"]),
-    (
-        "attachments",
-        &[
-            "mcp__t3-code__t3_attachment_*",
-            "mcp__t3-code__t3_thread_send_attachments",
-        ],
-    ),
-    ("pending", &["mcp__t3-code__t3_pending_request"]),
-];
+/// The deny list's word for every MCP server that isn't T3's: the ones set up in
+/// the harness. They are turned off whole, not tool by tool, so it has no patterns.
+pub const THIRD_PARTY: &str = "third-party";
 
 pub fn group(name: &str) -> Option<&'static [&'static str]> {
     GROUPS
         .iter()
-        .chain(OLD_GROUPS)
         .find(|(n, _)| *n == name)
         .map(|(_, patterns)| *patterns)
 }
@@ -287,7 +276,7 @@ impl Trim {
     /// by the groups inside it that cover none, then by single tool names.
     pub fn disallowed(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for pattern in &self.deny {
+        for pattern in self.deny.iter().filter(|p| *p != THIRD_PARTY) {
             if !self.covers_kept(pattern) {
                 out.push(pattern.clone());
                 continue;
@@ -309,18 +298,38 @@ impl Trim {
         filter::dedup(out)
     }
 
-    /// The user's own MCP servers that the deny list names as a whole, as
-    /// `mcp__<server>` or `mcp__<server>__*`. Denying a server's tools hides only
-    /// those; its instructions would still reach the model, so the wrappers turn
-    /// the server itself off.
+    /// Whether every MCP server that isn't T3's is denied. Denying a server's tools
+    /// hides only those: the server still runs, and its instructions reach the
+    /// model. So the wrappers turn the server itself off.
+    pub fn denies_third_party(&self) -> bool {
+        self.deny.iter().any(|p| p == THIRD_PARTY)
+    }
+
+    /// Third-party servers denied by name, as `mcp__<server>`.
     pub fn denied_servers(&self) -> Vec<String> {
+        let kept = self.kept_servers();
+        let mut denied = servers(&self.deny);
+        denied.retain(|name| !kept.contains(name));
+        denied
+    }
+
+    /// Third-party servers to keep although they are denied.
+    pub fn kept_servers(&self) -> Vec<String> {
+        servers(&self.keep)
+    }
+
+    /// Whether to turn off a third-party server set up in the harness.
+    pub fn denies_server(&self, name: &str) -> bool {
+        let is = |list: Vec<String>| list.iter().any(|n| n == name);
+        is(self.denied_servers()) || self.denies_third_party() && !is(self.kept_servers())
+    }
+
+    /// Single third-party tools denied by name, as server and tool.
+    pub fn denied_server_tools(&self) -> Vec<(&str, &str)> {
         self.deny
             .iter()
-            .filter_map(|p| p.strip_prefix("mcp__"))
-            .map(|p| p.strip_suffix("__*").unwrap_or(p))
-            .filter(|name| !name.is_empty() && !name.contains("__") && !name.contains('*'))
-            .filter(|name| *name != SERVER)
-            .map(String::from)
+            .filter_map(|p| p.strip_prefix("mcp__")?.split_once("__"))
+            .filter(|(server, tool)| *server != SERVER && !tool.contains('*'))
             .collect()
     }
 
@@ -355,11 +364,23 @@ impl Trim {
     }
 }
 
+/// The third-party servers a list names, as `mcp__<server>` or `mcp__<server>__*`.
+fn servers(list: &[String]) -> Vec<String> {
+    list.iter()
+        .filter_map(|p| p.strip_prefix("mcp__"))
+        .map(|p| p.strip_suffix("__*").unwrap_or(p))
+        .filter(|name| !name.is_empty() && !name.contains("__") && !name.contains('*'))
+        .filter(|name| *name != SERVER)
+        .map(String::from)
+        .collect()
+}
+
 /// Prints each group and its patterns, for `--trim-help`.
 pub fn print_groups() {
     for (name, patterns) in GROUPS {
         println!("  {name:<16} {}", patterns.join(" "));
     }
+    println!("  {THIRD_PARTY:<16} every MCP server that isn't T3's");
 }
 
 #[cfg(test)]
@@ -405,23 +426,24 @@ mod tests {
     }
 
     #[test]
-    fn old_group_names_still_work() {
-        for (old, tool) in [
-            ("ci", "ci_rerun"),
-            ("attachments", "t3_thread_send_attachments"),
-            ("pending", "t3_pending_request"),
-        ] {
-            assert!(covers(old, tool), "{old}");
-        }
+    fn third_party_servers_are_told_from_tools() {
+        let t = trim("t3,mcp__a,mcp__b__*,mcp__c__search,mcp__*,Agent", "");
+        assert_eq!(t.denied_servers(), ["a", "b"]);
+        assert_eq!(t.denied_server_tools(), [("c", "search")]);
+        assert!(t.denies_server("a") && !t.denies_server("c") && !t.denies_third_party());
     }
 
     #[test]
-    fn whole_servers_are_told_from_their_tools() {
-        let t = trim(
-            "t3,mcp__windows,mcp__user-browser__*,mcp__notion__search,mcp__*,Agent",
-            "",
-        );
-        assert_eq!(t.denied_servers(), ["windows", "user-browser"]);
+    fn third_party_covers_every_server_but_kept_ones() {
+        let t = trim("t3,third-party", "html,mcp__a");
+        assert!(t.denies_third_party());
+        assert!(t.denies_server("any") && !t.denies_server("a"));
+        // Not a tool rule: T3's own tools and Claude Code's list don't see it.
+        assert!(!t.is_denied("mcp__t3-code__html_render"));
+        assert!(!t.disallowed().contains(&THIRD_PARTY.to_string()));
+
+        let t = trim("mcp__a,mcp__b", "mcp__a");
+        assert_eq!(t.denied_servers(), ["b"]);
     }
 
     /// A whole group can go except a few of its tools, without naming the rest.

@@ -96,17 +96,17 @@ mod tests {
     fn file_values_and_defaults() {
         let json = serde_json::json!({
             "agent": "antigravity",
-            "deny": "ci,link_issue",
-            "keep": ["ci_logs"],
+            "deny": "devices,link_issue",
+            "keep": ["device_list"],
             "acpArgs": ["--x", "1"],
         });
         let c = from_json(&json, |_| None);
         assert_eq!(c.agent.as_deref(), Some("antigravity"));
         assert_eq!(
             c.trim.deny,
-            ["mcp__t3-code__ci_*", "mcp__t3-code__link_issue"]
+            ["mcp__t3-code__device_*", "mcp__t3-code__link_issue"]
         );
-        assert_eq!(c.trim.keep, ["mcp__t3-code__ci_logs"]);
+        assert_eq!(c.trim.keep, ["mcp__t3-code__device_list"]);
         assert_eq!(c.acp_args, ["--x", "1"]);
         assert!(c.link_agents && c.t3_mcp_in_agent && !c.disable);
         assert!(c.target.is_none() && c.log.is_none());
@@ -114,16 +114,19 @@ mod tests {
 
     #[test]
     fn environment_overrides_and_adds() {
-        let json = serde_json::json!({ "agent": "a", "deny": ["ci"], "disable": true });
+        let json = serde_json::json!({ "agent": "a", "deny": ["devices"], "disable": true });
         let c = from_json(&json, |name| match name {
             "AGENT" => Some("b".into()),
-            "DENY" => Some("ci,issues".into()),
+            "DENY" => Some("devices,issues".into()),
             "KEEP" => Some("read_issue".into()),
             "DISABLE" => Some("0".into()),
             _ => None,
         });
         assert_eq!(c.agent.as_deref(), Some("b"));
-        assert_eq!(c.trim.deny, ["mcp__t3-code__ci_*", "mcp__t3-code__*issue*"]);
+        assert_eq!(
+            c.trim.deny,
+            ["mcp__t3-code__device_*", "mcp__t3-code__*issue*"]
+        );
         assert_eq!(c.trim.keep, ["mcp__t3-code__read_issue"]);
         assert!(!c.disable);
     }

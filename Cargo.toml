@@ -1,6 +1,6 @@
 [package]
 name = "t3code-trim"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
 description = "Wrappers for Claude Code and Antigravity in T3 Code that remove the T3 tools you don't use and their instructions"
 license = "MIT"

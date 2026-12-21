@@ -67,13 +67,16 @@ fn main() {
         }
         // Custom agents ignore MCP servers passed over ACP, so T3's server goes in
         // the profile's mcp_config.json instead. Only inside T3, which sets the
-        // variables the bridge needs. That file is also where your own servers are
-        // turned off.
+        // variables the bridge needs. That file is also where third-party servers
+        // are turned off.
         let bridge =
             agent_mode && config.t3_mcp_in_agent && env::var_os("T3_ACP_MCP_NODE").is_some();
-        let denied = config.trim.denied_servers();
-        if let Some(dir) = gemini_dir.as_ref().filter(|_| bridge || !denied.is_empty()) {
-            r.t3_server_in_profile = profile::write_mcp_config(dir, bridge, &denied) && bridge;
+        let trim = &config.trim;
+        let third_party = trim.denies_third_party()
+            || !trim.denied_servers().is_empty()
+            || !trim.denied_server_tools().is_empty();
+        if let Some(dir) = gemini_dir.as_ref().filter(|_| bridge || third_party) {
+            r.t3_server_in_profile = profile::write_mcp_config(dir, bridge, trim) && bridge;
         }
         if agent_mode || !config.trim.is_empty() {
             r.log = config.log.clone();
@@ -162,9 +165,10 @@ fn print_help() {
 
 Set this agy as T3 Code's Antigravity binary path. Options, as keys in {NAME}.json
 next to it or {ENV}* variables:
-  deny           DENY       groups, T3 tool names or deny patterns to remove, and MCP
-                            servers to turn off, as mcp__<server>
-  keep           KEEP       groups or T3 tool names to keep although the deny list covers them
+  deny           DENY       what to remove: groups, T3 tools, mcp__<server> or
+                            mcp__<server>__<tool>
+  keep           KEEP       groups, T3 tools or mcp__<server> to keep although the deny
+                            list covers them
   target         TARGET     the real agy (default: agy on PATH, else T3 Code's managed runtime)
   log            LOG        append what each rewrite removed to this file
   disable        DISABLE=1  pass everything through unchanged, but still add acpArgs

@@ -69,7 +69,7 @@ The parts of `settings.json` that trim:
 
 The other keys in the file (`model`, `theme`, permission mode, thinking summaries, notifications) are preferences, not trimming.
 
-Two MCP servers of the user's stay on: `windows`, which controls the Windows desktop, and `user-browser`, which controls the user's own browser. They're wanted when Claude Code runs on its own. Inside T3 Code the wrapper turns them off ([stage 2](stage-2-t3-code.md#your-own-mcp-servers)).
+Third-party MCP servers that are wanted when Claude Code runs on its own stay on here. Inside T3 Code the wrapper turns them off ([stage 2](stage-2-t3-code.md#third-party-mcp-servers)).
 
 ## What each setting removes
 
