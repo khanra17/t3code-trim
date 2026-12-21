@@ -51,27 +51,14 @@ For Antigravity: `"deny": "t3,third-party"`, `"keep": "orchestration,background-
 
 Of T3's 103 tools, 8 are kept: handing subtasks to other models, waiting for background commands, showing charts and pages in the thread, and showing a full message mid-turn. T3 explains the background wait to Claude Code only; for Antigravity it's just available.
 
-| Group | Tools | Status |
-| --- | --- | --- |
-| `orchestration` | `delegate_task`, `orchestrator_capabilities`, `task_cancel`, `task_status` | Kept |
-| `html` | `html_preview`, `html_render` | Kept |
-| `send-to-user` | `send_to_user` | Kept |
-| `background-wait` | `t3_background_wait` | Kept |
-| `threads` | `create_threads`, `t3_attachment_discard`, `t3_attachment_prepare_upload`, `t3_pending_request`, `t3_queue`, `t3_submit_output`, `t3_thread_configure`, `t3_thread_force_stop`, `t3_thread_group`, `t3_thread_handoff`, `t3_thread_import`, `t3_thread_interrupt`, `t3_thread_launch`, `t3_thread_list`, `t3_thread_organize`, `t3_thread_read`, `t3_thread_search`, `t3_thread_send`, `t3_thread_send_attachments`, `t3_thread_transfer`, `t3_thread_update`, `t3_thread_wait` | Denied |
-| `projects` | `t3_project_clone`, `t3_project_create`, `t3_project_delete`, `t3_project_list`, `t3_project_read`, `t3_project_update` | Denied |
-| `worktrees` | `t3_worktree_handoff`, `t3_worktree_list`, `t3_worktree_status` | Denied |
-| `workflows` | `t3_workflow`, `t3_workflow_stop` | Denied |
-| `pull-requests` | `ci_logs`, `ci_rerun`, `link_pull_request`, `link_pull_requests`, `list_thread_pull_requests`, `pull_request_create`, `pull_request_list`, `pull_request_merge`, `pull_request_read`, `pull_request_respond`, `pull_request_review`, `pull_request_update`, `read_pull_request_guide`, `unlink_pull_request`, `unlink_pull_requests`, `unwatch_pull_request`, `watch_pull_request`, `write_pull_request_guides` | Denied |
-| `issues` | `comment_on_issue`, `create_issue`, `link_issue`, `list_issues`, `list_thread_issues`, `read_issue`, `set_issue_state`, `unlink_issue` | Denied |
-| `preview` | `preview_act`, `preview_dialog`, `preview_evaluate`, `preview_navigate`, `preview_open`, `preview_recording_start`, `preview_recording_stop`, `preview_resize`, `preview_set_appearance`, `preview_snapshot`, `preview_status`, `preview_wait_for`, `t3_preview_close`, `t3_preview_list` | Denied |
-| `devices` | `device_close`, `device_list`, `device_open`, `device_screenshot` | Denied |
-| `schedule` | `delete_scheduled_task`, `list_scheduled_tasks`, `run_scheduled_task_now`, `schedule_task` | Denied |
-| `secrets` | `request_secret` | Denied |
-| `environment` | `t3_environment_link`, `t3_environment_links`, `t3_environment_preferences_update`, `t3_environment_read`, `t3_environment_unlink` | Denied |
-| `mcp-servers` | `t3_mcp_server_update`, `t3_mcp_servers_read` | Denied |
-| `theme` | `t3_theme_read`, `t3_theme_set` | Denied |
-| `widgets` | `t3_widget_delete`, `t3_widget_list`, `t3_widget_set` | Denied |
-| `feedback` | `t3_feedback` | Denied |
+| Group kept | Tools |
+| --- | --- |
+| `orchestration` | `delegate_task`, `orchestrator_capabilities`, `task_cancel`, `task_status` |
+| `html` | `html_preview`, `html_render` |
+| `send-to-user` | `send_to_user` |
+| `background-wait` | `t3_background_wait` |
+
+[Every tool](tools.md#t3-codes-tools) lists the other 95 with their groups.
 
 **The browser.** `preview_*` isn't needed to work on a web app. In a benchmark of 14 threads, agents started the app from the terminal, checked it with HTTP requests and the project's own browser tests, and took screenshots with Playwright scripts. None used T3's browser. It's for a page you and the agent look at together. To get it back, add `preview` to the keep list.
 
@@ -79,7 +66,7 @@ Of T3's 103 tools, 8 are kept: handing subtasks to other models, waiting for bac
 
 The group `t3` is every T3 tool. Each tool is in one other group, the feature it's used for.
 
-A tool T3 adds in an update stays off for Antigravity, where the wrapper filters the list itself. In Claude Code it can show up until it's in the catalog in `src/t3.rs`, because Claude Code's deny list can't make exceptions, so the wrapper has to name what goes. After an update, run `node tools/t3-source.mjs tools`, which lists the tools the catalog is missing. The test `every_t3_tool_is_in_exactly_one_group` catches tools in the catalog without a group.
+A tool T3 adds in an update stays off for Antigravity, where the wrapper filters the list itself. In Claude Code it can show up until it's in the catalog in `src/t3.rs`, because Claude Code's deny list can't make exceptions, so the wrapper has to name what goes. After an update, run `node tools/t3-source.mjs tools`, which lists the tools the catalog is missing. The test `every_t3_tool_is_in_exactly_one_group` catches tools in the catalog without a group, and `the_docs_list_every_tool` ones missing from [Every tool](tools.md).
 
 ## Third-party MCP servers
 

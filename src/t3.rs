@@ -408,6 +408,22 @@ mod tests {
     }
 
     #[test]
+    fn the_docs_list_every_tool() {
+        let docs = include_str!("../docs/tools.md");
+        for tool in TOOLS {
+            let in_docs = |g: &str| docs.contains(&format!("| `{tool}` | `{g}` |"));
+            assert!(
+                GROUPS.iter().any(|(g, _)| in_docs(g) && covers(g, tool)),
+                "{tool} is missing or in another group"
+            );
+        }
+        let readme = include_str!("../README.md");
+        for (g, _) in GROUPS {
+            assert!(readme.contains(&format!("| `{g}` |")), "{g}");
+        }
+    }
+
+    #[test]
     fn tools_are_in_the_group_of_their_feature() {
         for (g, tool) in [
             ("pull-requests", "ci_logs"),

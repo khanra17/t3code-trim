@@ -152,7 +152,7 @@ Losing `update_steps` and `update_focus` means the desktop shows no checklist or
 
 | Tool | Why |
 | --- | --- |
-| The built-in browser tools | Not offered to custom agents. The `playwriter` skill covers browsing. |
+| The built-in browser tools | Not offered to custom agents. An MCP server can cover browsing. |
 
 Tool names from older versions are dropped silently: `list_dir`, `find_by_name`, `grep_search` and `read_url_content` no longer exist in 1.5.25, and `view_file`, `write_to_file` and `replace_file_content` are now `read_file`, `write_file` and `edit_file`.
 
@@ -184,7 +184,7 @@ A custom agent decides only the tools and the identity. The other sections follo
 | Antigravity's built-in skills | Not tested | Never, for a custom agent |
 | Any skill, with `excludeDefaultComponents: true` | Yes | Never: there's no skills list |
 
-- `notion-personal-vault`, `playwriter` and `youtube-library` have `disable-model-invocation: true`, so they run only when typed. `unslop` and project skills without the flag are listed for the model.
+- `notion-personal-vault` and `youtube-library` have `disable-model-invocation: true`, so they run only when typed. `unslop` and project skills without the flag are listed for the model.
 - A skill with `disable-slash-command: true` can't be typed as a command.
 - Project skills are found by walking up from the working folder to the repository root.
 - The app extracts its built-in skills again on every start, so deleting their folder does nothing. They don't reach this agent anyway.
@@ -199,7 +199,6 @@ Invoking `antigravity` runs a copy of this agent: the same body and tools, plus 
 
 In `~/.gemini/config/mcp_config.json`:
 
-- **`playwriter` is deleted, and the `playwriter` skill is kept.** Both are the same npm package driving the same Chrome. The MCP server costs about 370 tokens in every request (its three tools and its `mcp_servers` entry), and the model reads its 14,000-token manual once per conversation before first use. The skill runs `npx playwriter` through `run_command`, costs nothing until you type `/playwriter`, and works in other harnesses.
 - **Servers wanted when Antigravity runs on its own are enabled.** The agent sees their tool names under `Lazy:` and reads a schema only when it uses one. Inside T3 Code the wrapper leaves them out ([stage 2](stage-2-t3-code.md#third-party-mcp-servers)).
 - **`notion` and `ticktick` are `disabled: true`**, with some of their tools in `disabledTools` too. Disabled servers can still show up by name, without tools: the built-in agent's desktop prompt listed both, and the 1.5.25 CLI prompt lists `# ticktick` under `mcp_servers` for both agents. Deleting an entry would remove the line. The desktop also connected to both at startup; that wasn't looked into.
 

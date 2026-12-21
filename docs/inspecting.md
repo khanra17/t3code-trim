@@ -94,7 +94,7 @@ Both capture settings were checked by running the wrappers by hand the way T3 Co
 
 On Windows it finds T3 by itself; elsewhere, give the path to `server.asar` in the app's resources folder.
 
-1. Run `tools`. Add new tools to `TOOLS` in `src/t3.rs`, and to the group of its feature; a test fails for a tool that is in none or in two.
+1. Run `tools`. Add new tools to `TOOLS` in `src/t3.rs`, to the group of its feature, and to [Every tool](tools.md). Tests fail for a tool that is in no group or in two, or isn't in that list.
 2. Run `fixtures` and read `git diff tests/fixtures`: that is what T3 changed in its instructions.
 3. Push. The tests in `src/filter.rs`, `src/bin/t3code-claude-trim/main.rs` and `src/bin/t3code-agy-trim/acp.rs` run the filter on the new text.
 4. Compare the result with [stage 2](stage-2-t3-code.md): `t3code-claude-trim --trim-deny … --trim-preview tests/fixtures/t3-append.txt`, and `agy --trim-preview tests/fixtures/t3-acp-instructions.txt` for Antigravity.
